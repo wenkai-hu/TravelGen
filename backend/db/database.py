@@ -14,6 +14,10 @@ CONFIG_PATH = os.path.join(REPO, "experiments", "config.json")
 
 
 def _db_url() -> str:
+    # 生产用环境变量，避免把含密码的 config.json 随部署手工复制
+    url = os.environ.get("TRAVELGEN_DB_URL", "")
+    if url:
+        return url
     with open(CONFIG_PATH, encoding="utf-8") as f:
         cfg = json.load(f)
     url = (cfg.get("db") or {}).get("async_url", "")

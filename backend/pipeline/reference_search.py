@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from . import model_client
+
 
 def _extract_images(payload: Any, query: str = "") -> list[dict]:
     """从千帆 references 中提取真实图片 URL，避免把来源网页 URL 当图片。"""
@@ -53,12 +55,41 @@ def _extract_images(payload: Any, query: str = "") -> list[dict]:
     return unique
 
 
-def search_images(provider: dict, city: str, location: str, top_k: int | None = None) -> list[dict]:
-    """搜索“城市 + 景点 + 实景”，返回带稳定 candidate_id 的候选图片。"""
+def _generate_search_keyword(city: str, location: str, theme: str) -> str:
+    """用 LLM 根据城市、景点、主题生成合适的搜索关键词。"""
+    kimi_provider = model_client.load_config()
+    if not kimi_provider:
+        #  fallback: 直接拼接
+        return " ".join(part for part in (city, location, theme, "实景 风景") if part)
+
+    prompt = f"""你是一个图片搜索关键词助手。用户想搜索旅游景点图片，请根据以下信息生成一个适合百度图片搜索的关键词，不超过20字，只返回关键词本身。
+
+城市：{city or ''}
+景点：{location or ''}
+主题：{theme or ''}
+
+要求：
+- 必须包含核心景点名称
+- 主题如果有意义（不是空泛的词），要融入关键词
+- 加上"实景 风景"后缀
+- 自然通顺，适合搜索
+
+只返回关键词，不要其他内容。"""
+
+    messages = [{"role": "user", "content": prompt}]
+    result = model_client.call_model(kimi_provider, messages, temperature=0.7)
+    if result:
+        return result.strip()
+    # fallback
+    return " ".join(part for part in (city, location, theme, "实景 风景") if part)
+
+
+def search_images(provider: dict, city: str, location: str, theme: str = "", top_k: int | None = None) -> list[dict]:
+    """搜索“城市 + 景点 + 主题 + 实景”，返回带稳定 candidate_id 的候选图片。"""
     if not provider or not provider.get("api_key"):
         raise RuntimeError("百度千帆图片搜索未配置 API Key")
-    city, location = (city or "").strip(), (location or "").strip()
-    query = " ".join(part for part in (city, location, "实景 风景") if part)
+    city, location, theme = (city or "").strip(), (location or "").strip(), (theme or "").strip()
+    query = _generate_search_keyword(city, location, theme)
     if not query:
         raise RuntimeError("城市和景点不能为空")
     limit = max(1, min(30, int(top_k or provider.get("top_k", 30))))

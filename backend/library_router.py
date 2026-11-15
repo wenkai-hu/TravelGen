@@ -1,4 +1,4 @@
-"""Project management and personal library; generation remains in v1_router."""
+"""项目|素材管理接口"""
 import asyncio
 from pathlib import Path
 

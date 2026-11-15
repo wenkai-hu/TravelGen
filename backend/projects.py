@@ -140,7 +140,7 @@ class Project:
         self.touch()
         if STORAGE is not None:
             STORAGE.save_project(self.to_dict(include_private=True))
-            return
+            # return
         os.makedirs(PROJECTS_DIR, exist_ok=True)
         with open(os.path.join(PROJECTS_DIR, f"{self.project_id}.json"), "w", encoding="utf-8") as f:
             json.dump(self.to_dict(include_private=True), f, ensure_ascii=False, indent=2)

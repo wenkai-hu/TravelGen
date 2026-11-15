@@ -1,0 +1,315 @@
+{
+  "schema_version": 3,
+  "project_id": "p_20261115_105355_f8105a",
+  "username": "sherlock",
+  "status": "waiting_reference_confirm",
+  "progress": 5,
+  "message": "找到 30 张候选图片，请确认真实景点图片",
+  "request": {
+    "city": "杭州",
+    "location": "西湖",
+    "scene_type": "景区推荐",
+    "theme": "西湖的秋",
+    "audience": "18-35岁年轻游客",
+    "style": "大气唯美",
+    "duration_s": 60,
+    "aspect_ratio": "9:16",
+    "resolution": "1080p",
+    "video_model": "seedance-2.5",
+    "description": "",
+    "assets": []
+  },
+  "planning": {},
+  "copywriting": {},
+  "script": {},
+  "storyboard": {},
+  "plan_id": null,
+  "plan_version": 0,
+  "reference_candidates": [
+    {
+      "candidate_id": "ref_cf15a247396feb6d",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://se-feed-bucket.bj.bcebos.com/0069400e9a96f8ff8707610b57d5b01d",
+      "title": "藏在杨公堤畔的文人印记 赵之谦纪念亭位于杭州市西湖区",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5400109498056873410",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_b52c4e2b93bee294",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gips2.baidu.com/it/u=4166271013,4264394034&fm=3074&app=3074&f=JPEG?w=1920&h=1250&type=normal&func=",
+      "title": "西湖秋日赏枫全攻略,必看!",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4282455322535037882",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_d112083c63581e91",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%275p2t5bee6KW/5rmW566A5LuLXzE3MzM3NzA5NDEuNzQ0MzczOA%3D%3D%27/0.png",
+      "title": "🍂 浙江西湖秋日胜景 🍂",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_3286672244661243499",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_2f5677796a5ecbaa",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gips1.baidu.com/it/u=1618605524,4145136974&fm=3074&app=3074&f=JPEG",
+      "title": "🌸西湖的秋日胜景🍁 🌄 杭州西湖,被誉为\"人间天堂\",以其独特的",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5008623912059315831",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_3c1dd78ceb5fa759",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gips2.baidu.com/it/u=3053744195,2106706169&fm=3074&app=3074&f=JPEG?w=1080&h=1409&type=normal&func=",
+      "title": "杭州西湖新机位探索:12月的秋日美景",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5568104124436181251",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_cde18d40eacbe3b8",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyNzE1MjkxLjg5NjE2NjY%3D%27/0.png",
+      "title": "杭州西湖深秋赏景指南,浪漫无限!",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_3366298983792531123",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_4b23b30b8250e815",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyMDkxNjMzLjAzODI0MjY%3D%27/0.png?authorization=bce-auth-v1%2FALTAKmda7zOvhZVbRzBLewvCMU%2F2024-11-20T08%3A33%3A54Z%2F-1%2F%2F04a2130f143eab6168692563cd13be7b996ae9a3f136908083b77f1ac920eb81",
+      "title": "不得不说,杭州西湖的秋天真的太适合拍照了!",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4995950021589455146",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_b7316cb59c6eacfb",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyMDc4ODU4LjQ2NzQ5Mw%3D%3D%27/0.png",
+      "title": "秋日杭州:西湖美景与人文风情",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4917234236154071953",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_d193a98f64cbf1e6",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gips0.baidu.com/it/u=2481300607,3917791759&fm=3074&app=3074&f=JPEG?w=1080&h=1677&type=normal&func=",
+      "title": "西湖秋景:宁静与美丽的完美融合",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5433325611183584954",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_88a62c8434b562cb",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/bb91954aaef6/250825/ebf68d3dd026d9d2e0f4453c4835d3e6.jpeg@c_1,w_1080,h_1920,x_0,y_0?for=bg",
+      "title": "早秋旅行,秋天的西湖美不胜收,位于西湖的\"隐秀桥\"是杨公堤上",
+      "source_page_url": "https://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=3094487778125854898",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_3e500b2986faa4fd",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMxNzQ0NTY1LjI1MTQwODM%3D%27/0.png",
+      "title": "杭州西湖秋季免费赏景9大绝佳地点",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5563469481177037501",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_a4fe1cb2c7252ed2",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pics2.baidu.com/feed/83025aafa40f4bfb82c0220e057292e0f7361821.jpeg@f_auto?token=571693b5d086247b44b3b60b2028be53",
+      "title": "西湖秋景中,绚烂的红色让人仿佛置身于画中",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1851354583369874633&wfr=spider&for=pc",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_048dc9118406227f",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://b0.bdstatic.com/7da179fb6acf4bffea04bd4a5080c5a1.jpg",
+      "title": "浪漫生活的记录者# #杭州旅游# #西湖# #杭州拍照",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4681446866668854055",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_34772742ca633af8",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%275p2t5bee6KW/5rmW5pyJ5ZOq5Lqb5pmv54K5XzE3MzM4NTYwNjkuNTA4MDgz%27/0.png",
+      "title": "杭州西湖秋日必游的10个绝美景点",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4668562591973547916",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_355d11c1287ae8be",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://b0.bdstatic.com/501b220611a8dae50f762cd7789c2dfe.jpg",
+      "title": "20分钟登顶!这是我最期待的西湖秋景观景台",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4220357461643682451",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_66c38f7c5f917cff",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pics0.baidu.com/feed/c9fcc3cec3fdfc03a432707bd2026d84a5c2267c.jpeg@f_auto?token=7d8918aa56b1f70990b52825b057a5ce",
+      "title": "杭州西湖秋日美景即将登场,不容错过的视觉盛宴",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1851354583369874633&wfr=spider&for=pc",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_874317c318d68a6a",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/down/lz9zzCqYK7kilu49-BhBDA8e3287a1c2ff3333b465196cba639385.jpg?for=bg",
+      "title": "来过西湖,却未见过此景,西湖秋色",
+      "source_page_url": "http://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=4578902297623773759",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_9348b0367fddabfb",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://img4.youxiake.com/ps/2024/12/one/MTczMzMyODM0MzgyOQ==1733327988665.JPG?imageView2/2/w/1880|imageMogr2/strip/quality/90",
+      "title": "西湖的秋",
+      "source_page_url": "http://www.youxiake.net/album/737058",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_5a212cab40908419",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%276KW/5rmW5pyA5L2z5ri46KeI6Lev57q/XzE3Mjk4MDA2MjIuMzQxNTExNw%3D%3D%27/0.png",
+      "title": "杭州西湖秋季citywalk路线推荐",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4325746041863141474",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_194c20e6a72c2df4",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://ss-mpvolc.meipian.me/users/14875907/origine852a869eb2433a704a9797dc19d1972mpand__jpg.heic~tplv-s1ctq42ewb-wm-s2-cC-q:watermark/1/image/dG9zLWNuLWktczFjdHE0MmV3Yi9hcnRpY2xlL2NvbnRlbnRfaW1nX2xvZ28ucG5n/dissolve/80/gravity/SouthEast/dx/21/dy/160/ws/0.09/wst/2%7Cwatermark/2/text/QOmYv-m5jw/dissolve/80/gravity/SouthEast/dx/21/dy/85/font/UWluaXUgRm9udA/fontsize/860/fill/I2ZmZmZmZg%7Cwatermark/2/text/576O56-H5Y-3OjE0ODc1OTA3/dissolve/80/gravity/SouthEast/dx/21/dy/21/font/UWluaXUgRm9udA/fontsize/860/fill/I2ZmZmZmZg:750:0:0:0:q80.webp",
+      "title": "西湖湖畔秋色连波",
+      "source_page_url": "http://www.meipian.cn/59cckwk3",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_1fafeac6e2f4c297",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gips2.baidu.com/it/u=1366588401,3379972794&fm=3074&app=3074&f=JPEG",
+      "title": "🚇 p1:西湖天地 西湖边的一个小半岛,是观赏秋景的绝佳地点",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4475014860003779060",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_2a16bab3e8a69459",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://hellorfimg.zcool.cn/provider_image/large/hi2243266776.jpg",
+      "title": "中国杭州西湖秋景",
+      "source_page_url": "http://www.hellorf.com/image/show/hi2243266776",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_05170fa329d1fe7e",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/down/ducut-cover-202410-c28713be2a52c78bc27745dcbe876d82.png?for=bg",
+      "title": "西湖秋色梦幻画卷",
+      "source_page_url": "https://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=4650554537189553541",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_8e09c9f9b9caab80",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://copyright.bdstatic.com/vcg/creative/8414c4244506037290688d554bac1d01.jpg@h_1280",
+      "title": "🌟 秋季的杭州,是一幅流动的水墨画,而西湖的秋月,满觉陇的桂花",
+      "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4437773937324210838",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_0bfc4fb0fbc8170d",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/news/661f1f2d4aa819a3516b5ac7799821a1.jpeg",
+      "title": "杭州西湖的秋每一缕秋红都写满了诗情每一片橘黄都沾染了画意红枫",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1784268286450857068&wfr=spider&for=pc",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_41d70abb9312412b",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237795355_00001.jpg",
+      "title": "杭州西湖南山路秋天风景",
+      "source_page_url": "http://www.vcg.com/creative-video/38063908",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_4edf03045e567ab1",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237772143_00001.jpg",
+      "title": "杭州西湖秋天风景",
+      "source_page_url": "http://www.vcg.com/creative-video/37778836",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_c1e2deb05d75cd92",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://b0.bdstatic.com/1df1e21594e7866e416d737d70a56b20.jpg@h_1280",
+      "title": "最近的杭州,天气好得让人不想待在室内",
+      "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4453407661316339122",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_091a8e30fdb57f1f",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237781036_00001.jpg",
+      "title": "杭州西湖南山路秋天风景",
+      "source_page_url": "http://www.vcg.com/creative-video/38063908",
+      "provider": "qianfan_image_search"
+    },
+    {
+      "candidate_id": "ref_1bacf328b42bcdd6",
+      "query": "杭州西湖秋景实景 风景",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/f7a680ae0784d4f7f27cde78d737a32e3884.jpeg",
+      "title": "万万没想到,还能抓住深秋的尾巴,在西湖竟然能看到如此绝美的秋色",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5475160061613429861",
+      "provider": "qianfan_image_search"
+    }
+  ],
+  "reference_assets": [],
+  "visual_profile": {},
+  "reference_version": 0,
+  "visual_assets": {},
+  "voice": {
+    "status": "none",
+    "version": 0
+  },
+  "music": {
+    "status": "none",
+    "version": 0,
+    "recommendation_status": "none",
+    "recommendation": null
+  },
+  "voice_tasks": [],
+  "segment_tasks": [],
+  "render_tasks": [],
+  "render": {
+    "status": "none",
+    "version": 0
+  },
+  "final_video": {
+    "status": "none",
+    "url": "",
+    "preview_url": "",
+    "duration_s": 0,
+    "resolution": "1080p",
+    "aspect_ratio": "9:16"
+  },
+  "safety": {},
+  "created_at": "2026-11-15T02:53:55.162707+00:00",
+  "updated_at": "2026-11-15T02:53:59.478505+00:00",
+  "name": "西湖的秋",
+  "draft": {
+    "references": {
+      "selectedIds": [],
+      "autoOrder": false,
+      "reviewing": false
+    }
+  },
+  "deleted_at": null,
+  "interrupted_stage": null,
+  "copywriting_text": "",
+  "segment_results": {},
+  "active_segment_ids": []
+}

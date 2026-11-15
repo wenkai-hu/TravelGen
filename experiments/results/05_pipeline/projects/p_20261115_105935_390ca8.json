@@ -1,0 +1,1918 @@
+{
+  "schema_version": 3,
+  "project_id": "p_20261115_105935_390ca8",
+  "username": "sherlock",
+  "status": "video_ready",
+  "progress": 85,
+  "message": "全部镜头已生成，可合成成片",
+  "request": {
+    "city": "杭州",
+    "style": "大气唯美",
+    "theme": "西湖的秋",
+    "assets": [],
+    "audience": "学生党",
+    "location": "西湖",
+    "auto_order": false,
+    "duration_s": 25,
+    "resolution": "1080p",
+    "scene_type": "景区推荐",
+    "description": "",
+    "video_model": "seedance-2.5",
+    "aspect_ratio": "16:9"
+  },
+  "planning": {
+    "outline": [
+      {
+        "title": "秋从倒影开始",
+        "content": "开场用前景红枫枝叶作画框，固定机位静帧或缓慢上下摇，先看湖面红枫、天空与树枝的对称倒影，字幕：‘西湖的秋，先落在水里。’用浓烈秋色瞬间抓住学生党眼球。",
+        "section": "视觉吸引",
+        "place_id": "place_317fc6749411d659",
+        "duration_s": 5,
+        "visual_targets": [
+          "红枫树（枝叶、树干）",
+          "湖面倒影（红枫、天空、树枝）",
+          "蓝天"
+        ],
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      },
+      {
+        "title": "湖滨彩林铺开",
+        "content": "沿湖岸缓慢平移，石砌驳岸、滨水步道、红色路灯与橙红金黄的秋季彩叶林带依次入画，远山与晴朗蓝天作背景，突出开阔湖滨格局，适合学生结伴骑行漫步打卡。",
+        "section": "核心景观",
+        "place_id": "place_317fc6749411d659",
+        "duration_s": 5,
+        "visual_targets": [
+          "石砌湖岸驳坎",
+          "滨水步道",
+          "红色路灯",
+          "秋季彩叶树木（橙红、金黄、绿色叶片）",
+          "远处连绵山脉",
+          "晴朗蓝天"
+        ],
+        "evidence_asset_ids": [
+          "ref_89f48855e65f4054"
+        ]
+      },
+      {
+        "title": "临水秋色入画",
+        "content": "从湖面缓慢推进临水中式建筑与垂柳，白墙深瓦、飞檐掩映在橙红乔木林中，湖水倒映岸边景物，左侧垂柳形成前景框架，呈现西湖秋日的清幽与唯美。",
+        "section": "特色体验",
+        "place_id": "place_317fc6749411d659",
+        "duration_s": 5,
+        "visual_targets": [
+          "中式传统建筑",
+          "垂挂的柳树枝条",
+          "橙红色高大乔木林",
+          "平静的湖水"
+        ],
+        "evidence_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ]
+      },
+      {
+        "title": "湖城秋色同框",
+        "content": "高位俯瞰大远景，横向移镜或缓慢推镜，呈现开阔湖面、湖心岛、黄色龙头游船与远处城市天际线、高塔的层次关系，用大气唯美镜头展现西湖秋色与城市共生的高潮画面。",
+        "section": "文化特色与高潮",
+        "place_id": "place_317fc6749411d659",
+        "duration_s": 5,
+        "visual_targets": [
+          "开阔湖泊的整体形态与湖心岛的位置、形态",
+          "黄色龙头游船的造型特征",
+          "远景城市天际线的整体轮廓与高塔的位置",
+          "湖对岸滨水林带与城市建筑群的层次关系"
+        ],
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      },
+      {
+        "title": "来西湖拍下青春",
+        "content": "回到红枫前景与湖面小船，固定静帧或上下摇至倒影，字幕：‘这个秋天，来西湖，把青春拍成大片。’面向学生党发出出发邀请，收束25秒唯美短片。",
+        "section": "行动召唤",
+        "place_id": "place_317fc6749411d659",
+        "duration_s": 5,
+        "visual_targets": [
+          "红枫树（枝叶、树干）",
+          "小型木船",
+          "远处城市建筑群轮廓",
+          "湖面的对称倒影结构"
+        ],
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      }
+    ],
+    "plan_summary": "西湖的秋"
+  },
+  "copywriting": {
+    "titles": [
+      "西湖的秋，先落在水里",
+      "来西湖，把青春拍成秋日大片"
+    ],
+    "paragraphs": [
+      {
+        "idx": 1,
+        "text": "远赴杭州惊鸿宴",
+        "duration_s": 5
+      },
+      {
+        "idx": 2,
+        "text": "橙黄红绿最美时",
+        "duration_s": 5
+      },
+      {
+        "idx": 3,
+        "text": "世界遗产，秋色映白墙。",
+        "duration_s": 5
+      },
+      {
+        "idx": 4,
+        "text": "雷峰塔畔，湖城共秋色。",
+        "duration_s": 5
+      }
+    ],
+    "hashtags": [
+      "#西湖的秋",
+      "#杭州旅行",
+      "#学生党打卡"
+    ]
+  },
+  "script": {
+    "lines": [
+      {
+        "line_id": 1,
+        "text": "远赴杭州惊鸿宴",
+        "start_s": 0,
+        "end_s": 5
+      },
+      {
+        "line_id": 2,
+        "text": "橙黄红绿最美时",
+        "start_s": 5,
+        "end_s": 10
+      },
+      {
+        "line_id": 3,
+        "text": "世界遗产，秋色映白墙。",
+        "start_s": 10,
+        "end_s": 15
+      },
+      {
+        "line_id": 4,
+        "text": "雷峰塔畔，湖城共秋色。",
+        "start_s": 15,
+        "end_s": 20
+      }
+    ]
+  },
+  "storyboard": {
+    "theme": "西湖的秋",
+    "scenes": [
+      {
+        "scene_id": 1,
+        "location": "西湖",
+        "time": "午后",
+        "shot_list": [
+          {
+            "shot_id": 1,
+            "duration_s": 6,
+            "narration": "远赴杭州惊鸿宴",
+            "camera": {
+              "type": "地面机位",
+              "movement": "推",
+              "angle": "平拍"
+            },
+            "shot_size": "全景",
+            "subject": "临水中式传统建筑群与大片橙红色秋季乔木林，左侧垂柳枝条作前景，湖水倒映岸边景物",
+            "background": "平静湖面、浅色天空、沿湖岸排布的中式建筑与橙红林带",
+            "place_id": "place_317fc6749411d659",
+            "reference_asset_ids": [
+              "ref_f3e2e2d9bea984df"
+            ],
+            "grounding_strength": "strong",
+            "must_keep": [
+              "临水的中式建筑群落形态",
+              "大片橙红色秋季乔木林的整体风貌",
+              "湖水倒映岸边景物的视觉特征",
+              "左侧垂柳的前景框架感"
+            ],
+            "allowed_changes": [
+              "湖面的波纹动态",
+              "光影的细微移动变化",
+              "少量植被的轻微摇曳效果"
+            ],
+            "prompt": "写实地面平视全景，严格保持参考图中的临水中式建筑、橙红色高大乔木林、左侧垂柳前景与湖水倒影结构，午后柔和自然光，镜头缓慢沿湖面推进，秋日西湖清幽唯美，建筑与林木比例、空间关系不变。",
+            "reference_roles": [
+              {
+                "asset_id": "ref_f3e2e2d9bea984df",
+                "role": "identity_and_composition"
+              }
+            ],
+            "unsupported_or_risky_shots": [
+              "建筑内部空间的展示镜头",
+              "绕到建筑后方的视角镜头",
+              "近距离特写建筑细节的镜头"
+            ],
+            "timeline_start_ms": 0,
+            "timeline_end_ms": 6000,
+            "segment_ids": [
+              "seg_01"
+            ],
+            "segment_id": "seg_01",
+            "segment_local_start_ms": 0,
+            "segment_local_end_ms": 6000
+          },
+          {
+            "shot_id": 2,
+            "duration_s": 6,
+            "narration": "橙黄红绿最美时",
+            "camera": {
+              "type": "地面机位",
+              "movement": "移",
+              "angle": "平拍"
+            },
+            "shot_size": "全景",
+            "subject": "开阔湖泊与石砌湖岸驳岸、滨水步道、红色路灯、沿湖分布的橙红金黄绿色秋季彩叶林带",
+            "background": "远处连绵山脉、晴朗蓝天、停靠小型船只、远处湖岸小型建筑、步道行人",
+            "place_id": "place_317fc6749411d659",
+            "reference_asset_ids": [
+              "ref_89f48855e65f4054"
+            ],
+            "grounding_strength": "strong",
+            "must_keep": [
+              "开阔湖泊与石砌驳岸的滨水结构",
+              "沿湖岸分布的秋季彩叶林带的整体形态与色彩层次",
+              "远处连绵山脉的背景轮廓",
+              "滨水步道与路灯的滨水景观格局"
+            ],
+            "allowed_changes": [
+              "水面波纹的动态变化",
+              "步道上行人的数量与位置",
+              "船只的停靠位置与数量",
+              "树叶的轻微晃动效果"
+            ],
+            "prompt": "写实地面平视全景，严格保持参考图中的石砌湖岸驳坎、滨水步道、红色路灯、橙红金黄绿色秋叶林带与远处连绵山脉，晴天蓝天，镜头沿湖岸横向缓慢平移，午后自然光，湖滨开阔、色彩层次丰富。",
+            "reference_roles": [
+              {
+                "asset_id": "ref_89f48855e65f4054",
+                "role": "identity_and_composition"
+              }
+            ],
+            "unsupported_or_risky_shots": [
+              "进入树林内部的穿行镜头",
+              "俯瞰整个湖区的高空俯视镜头",
+              "转向湖岸后方区域的背面视角镜头",
+              "近距离拍摄远处山脉细节的特写镜头"
+            ],
+            "timeline_start_ms": 6000,
+            "timeline_end_ms": 12000,
+            "segment_ids": [
+              "seg_02"
+            ],
+            "segment_id": "seg_02",
+            "segment_local_start_ms": 0,
+            "segment_local_end_ms": 6000
+          },
+          {
+            "shot_id": 3,
+            "duration_s": 5,
+            "narration": "",
+            "camera": {
+              "type": "固定机位",
+              "movement": "摇",
+              "angle": "平拍"
+            },
+            "shot_size": "全景",
+            "subject": "红枫枝干作前景框架、蓝色湖面、小型木船、远处城市建筑群轮廓、湖面红枫与天空对称倒影",
+            "background": "蓝天、少量绿色树叶、城市天际线",
+            "place_id": "place_317fc6749411d659",
+            "reference_asset_ids": [
+              "ref_e7a377c85341536a"
+            ],
+            "grounding_strength": "strong",
+            "must_keep": [
+              "前景红枫的枝干形态与红叶色彩",
+              "湖面的对称倒影结构",
+              "开阔湖面与远处城市天际线的层次关系",
+              "湖面上的小船元素"
+            ],
+            "allowed_changes": [
+              "小船的位置、移动状态",
+              "天空云量的细微变化",
+              "湖面水波的动态效果",
+              "枫叶的轻微晃动效果"
+            ],
+            "prompt": "写实地面平视全景，严格保持参考图中的红枫前景枝干、蓝色湖面小船、远处城市建筑群轮廓和上下对称倒影结构，午后晴朗自然光，镜头从红枫轻微下摇至湖面倒影，秋色浓烈，湖面水波自然。",
+            "reference_roles": [
+              {
+                "asset_id": "ref_e7a377c85341536a",
+                "role": "identity_and_composition"
+              }
+            ],
+            "unsupported_or_risky_shots": [
+              "进入红枫树内部穿行的第一视角镜头",
+              "环绕红枫树的360度旋转镜头",
+              "飞向远处城市建筑群的大跨度航拍推进镜头",
+              "水下视角镜头"
+            ],
+            "timeline_start_ms": 12000,
+            "timeline_end_ms": 17000,
+            "segment_ids": [
+              "seg_03"
+            ],
+            "segment_id": "seg_03",
+            "segment_local_start_ms": 0,
+            "segment_local_end_ms": 5000
+          },
+          {
+            "shot_id": 4,
+            "duration_s": 8,
+            "narration": "世界遗产，秋色映白墙。雷峰塔畔，湖城共秋色。",
+            "camera": {
+              "type": "无人机",
+              "movement": "移",
+              "angle": "俯拍"
+            },
+            "shot_size": "大远景",
+            "subject": "高位俯瞰西湖开阔湖面、湖心小岛、黄色龙头游船、湖对岸滨水林带、远景城市天际线与高塔、前景秋季彩叶林木与中式坡屋顶建筑",
+            "background": "晴朗蓝天、湖对岸中式红顶建筑、城市高层建筑群",
+            "place_id": "place_317fc6749411d659",
+            "reference_asset_ids": [
+              "ref_bdac15de1433af30"
+            ],
+            "grounding_strength": "strong",
+            "must_keep": [
+              "开阔湖泊的整体形态与湖心岛的位置、形态",
+              "湖对岸滨水林带与城市建筑群的层次关系",
+              "前景秋季彩叶林木与中式建筑的景观特征",
+              "黄色龙头游船的造型特征",
+              "远景城市天际线的整体轮廓与高塔的位置"
+            ],
+            "allowed_changes": [
+              "湖面游船的数量、具体位置与行驶状态",
+              "天空的云彩细节",
+              "林木叶片的光影明暗变化",
+              "城市建筑窗户的灯光细节"
+            ],
+            "prompt": "写实高空无人机俯拍大远景，严格保持参考图中的开阔湖面、湖心岛、黄色龙头游船、前景秋叶林木与中式坡屋顶建筑、远景城市天际线和高塔位置，午后晴朗斜射光，镜头横向缓慢移动扫过湖城，西湖秋色与城市共生，层次清晰。",
+            "reference_roles": [
+              {
+                "asset_id": "ref_bdac15de1433af30",
+                "role": "identity_and_composition"
+              }
+            ],
+            "unsupported_or_risky_shots": [
+              "湖面以下的水下视角镜头",
+              "城市建筑内部的镜头",
+              "湖心岛背面的视角镜头",
+              "贴近地面的低角度仰拍镜头"
+            ],
+            "timeline_start_ms": 17000,
+            "timeline_end_ms": 25000,
+            "segment_ids": [
+              "seg_04"
+            ],
+            "segment_id": "seg_04",
+            "segment_local_start_ms": 0,
+            "segment_local_end_ms": 8000
+          }
+        ],
+        "place_id": "place_317fc6749411d659"
+      }
+    ],
+    "storyboard_version": 4,
+    "duration_ms": 25000,
+    "segments": [
+      {
+        "segment_id": "seg_01",
+        "timeline_start_ms": 0,
+        "timeline_end_ms": 6000,
+        "duration_ms": 6000,
+        "shot_ids": [
+          1
+        ],
+        "narration_text": "远赴杭州惊鸿宴",
+        "reference_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ],
+        "continuation_index": 1,
+        "continuation_total": 1,
+        "previous_segment_id": null,
+        "status": "ready"
+      },
+      {
+        "segment_id": "seg_02",
+        "timeline_start_ms": 6000,
+        "timeline_end_ms": 12000,
+        "duration_ms": 6000,
+        "shot_ids": [
+          2
+        ],
+        "narration_text": "橙黄红绿最美时",
+        "reference_asset_ids": [
+          "ref_89f48855e65f4054"
+        ],
+        "continuation_index": 1,
+        "continuation_total": 1,
+        "previous_segment_id": null,
+        "status": "ready"
+      },
+      {
+        "segment_id": "seg_03",
+        "timeline_start_ms": 12000,
+        "timeline_end_ms": 17000,
+        "duration_ms": 5000,
+        "shot_ids": [
+          3
+        ],
+        "narration_text": "",
+        "reference_asset_ids": [
+          "ref_e7a377c85341536a"
+        ],
+        "continuation_index": 1,
+        "continuation_total": 1,
+        "previous_segment_id": null,
+        "status": "ready"
+      },
+      {
+        "segment_id": "seg_04",
+        "timeline_start_ms": 17000,
+        "timeline_end_ms": 25000,
+        "duration_ms": 8000,
+        "shot_ids": [
+          4
+        ],
+        "narration_text": "世界遗产，秋色映白墙。雷峰塔畔，湖城共秋色。",
+        "reference_asset_ids": [
+          "ref_bdac15de1433af30"
+        ],
+        "continuation_index": 1,
+        "continuation_total": 1,
+        "previous_segment_id": null,
+        "status": "ready"
+      }
+    ]
+  },
+  "plan_id": "plan_p_20261115_105935_390ca8_v1",
+  "plan_version": 1,
+  "reference_candidates": [
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "藏在杨公堤畔的文人印记 赵之谦纪念亭位于杭州市西湖区",
+      "provider": "qianfan_image_search",
+      "image_url": "http://se-feed-bucket.bj.bcebos.com/0069400e9a96f8ff8707610b57d5b01d",
+      "candidate_id": "ref_cf15a247396feb6d",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5400109498056873410"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖秋日赏枫全攻略,必看!",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gips2.baidu.com/it/u=4166271013,4264394034&fm=3074&app=3074&f=JPEG?w=1920&h=1250&type=normal&func=",
+      "candidate_id": "ref_b52c4e2b93bee294",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4282455322535037882"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "? 浙江西湖秋日胜景 ?",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%275p2t5bee6KW/5rmW566A5LuLXzE3MzM3NzA5NDEuNzQ0MzczOA%3D%3D%27/0.png",
+      "candidate_id": "ref_d112083c63581e91",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_3286672244661243499"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "?西湖的秋日胜景? ? 杭州西湖,被誉为\"人间天堂\",以其独特的",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gips1.baidu.com/it/u=1618605524,4145136974&fm=3074&app=3074&f=JPEG",
+      "candidate_id": "ref_2f5677796a5ecbaa",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5008623912059315831"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖新机位探索:12月的秋日美景",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gips2.baidu.com/it/u=3053744195,2106706169&fm=3074&app=3074&f=JPEG?w=1080&h=1409&type=normal&func=",
+      "candidate_id": "ref_3c1dd78ceb5fa759",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5568104124436181251"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖深秋赏景指南,浪漫无限!",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyNzE1MjkxLjg5NjE2NjY%3D%27/0.png",
+      "candidate_id": "ref_cde18d40eacbe3b8",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_3366298983792531123"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "不得不说,杭州西湖的秋天真的太适合拍照了!",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyMDkxNjMzLjAzODI0MjY%3D%27/0.png?authorization=bce-auth-v1%2FALTAKmda7zOvhZVbRzBLewvCMU%2F2024-11-20T08%3A33%3A54Z%2F-1%2F%2F04a2130f143eab6168692563cd13be7b996ae9a3f136908083b77f1ac920eb81",
+      "candidate_id": "ref_4b23b30b8250e815",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4995950021589455146"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "秋日杭州:西湖美景与人文风情",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyMDc4ODU4LjQ2NzQ5Mw%3D%3D%27/0.png",
+      "candidate_id": "ref_b7316cb59c6eacfb",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4917234236154071953"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖秋景:宁静与美丽的完美融合",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gips0.baidu.com/it/u=2481300607,3917791759&fm=3074&app=3074&f=JPEG?w=1080&h=1677&type=normal&func=",
+      "candidate_id": "ref_d193a98f64cbf1e6",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5433325611183584954"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "早秋旅行,秋天的西湖美不胜收,位于西湖的\"隐秀桥\"是杨公堤上",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/bb91954aaef6/250825/ebf68d3dd026d9d2e0f4453c4835d3e6.jpeg@c_1,w_1080,h_1920,x_0,y_0?for=bg",
+      "candidate_id": "ref_88a62c8434b562cb",
+      "source_page_url": "https://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=3094487778125854898"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖秋季免费赏景9大绝佳地点",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMxNzQ0NTY1LjI1MTQwODM%3D%27/0.png",
+      "candidate_id": "ref_3e500b2986faa4fd",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5563469481177037501"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖秋景中,绚烂的红色让人仿佛置身于画中",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pics2.baidu.com/feed/83025aafa40f4bfb82c0220e057292e0f7361821.jpeg@f_auto?token=571693b5d086247b44b3b60b2028be53",
+      "candidate_id": "ref_a4fe1cb2c7252ed2",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1851354583369874633&wfr=spider&for=pc"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "浪漫生活的记录者# #杭州旅游# #西湖# #杭州拍照",
+      "provider": "qianfan_image_search",
+      "image_url": "http://b0.bdstatic.com/7da179fb6acf4bffea04bd4a5080c5a1.jpg",
+      "candidate_id": "ref_048dc9118406227f",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4681446866668854055"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖秋日必游的10个绝美景点",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%275p2t5bee6KW/5rmW5pyJ5ZOq5Lqb5pmv54K5XzE3MzM4NTYwNjkuNTA4MDgz%27/0.png",
+      "candidate_id": "ref_34772742ca633af8",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4668562591973547916"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "20分钟登顶!这是我最期待的西湖秋景观景台",
+      "provider": "qianfan_image_search",
+      "image_url": "http://b0.bdstatic.com/501b220611a8dae50f762cd7789c2dfe.jpg",
+      "candidate_id": "ref_355d11c1287ae8be",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4220357461643682451"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖秋日美景即将登场,不容错过的视觉盛宴",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pics0.baidu.com/feed/c9fcc3cec3fdfc03a432707bd2026d84a5c2267c.jpeg@f_auto?token=7d8918aa56b1f70990b52825b057a5ce",
+      "candidate_id": "ref_66c38f7c5f917cff",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1851354583369874633&wfr=spider&for=pc"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "来过西湖,却未见过此景,西湖秋色",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/down/lz9zzCqYK7kilu49-BhBDA8e3287a1c2ff3333b465196cba639385.jpg?for=bg",
+      "candidate_id": "ref_874317c318d68a6a",
+      "source_page_url": "http://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=4578902297623773759"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖的秋",
+      "provider": "qianfan_image_search",
+      "image_url": "http://img4.youxiake.com/ps/2024/12/one/MTczMzMyODM0MzgyOQ==1733327988665.JPG?imageView2/2/w/1880|imageMogr2/strip/quality/90",
+      "candidate_id": "ref_9348b0367fddabfb",
+      "source_page_url": "http://www.youxiake.net/album/737058"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖秋季citywalk路线推荐",
+      "provider": "qianfan_image_search",
+      "image_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%276KW/5rmW5pyA5L2z5ri46KeI6Lev57q/XzE3Mjk4MDA2MjIuMzQxNTExNw%3D%3D%27/0.png",
+      "candidate_id": "ref_5a212cab40908419",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4325746041863141474"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖湖畔秋色连波",
+      "provider": "qianfan_image_search",
+      "image_url": "http://ss-mpvolc.meipian.me/users/14875907/origine852a869eb2433a704a9797dc19d1972mpand__jpg.heic~tplv-s1ctq42ewb-wm-s2-cC-q:watermark/1/image/dG9zLWNuLWktczFjdHE0MmV3Yi9hcnRpY2xlL2NvbnRlbnRfaW1nX2xvZ28ucG5n/dissolve/80/gravity/SouthEast/dx/21/dy/160/ws/0.09/wst/2%7Cwatermark/2/text/QOmYv-m5jw/dissolve/80/gravity/SouthEast/dx/21/dy/85/font/UWluaXUgRm9udA/fontsize/860/fill/I2ZmZmZmZg%7Cwatermark/2/text/576O56-H5Y-3OjE0ODc1OTA3/dissolve/80/gravity/SouthEast/dx/21/dy/21/font/UWluaXUgRm9udA/fontsize/860/fill/I2ZmZmZmZg:750:0:0:0:q80.webp",
+      "candidate_id": "ref_194c20e6a72c2df4",
+      "source_page_url": "http://www.meipian.cn/59cckwk3"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "? p1:西湖天地 西湖边的一个小半岛,是观赏秋景的绝佳地点",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gips2.baidu.com/it/u=1366588401,3379972794&fm=3074&app=3074&f=JPEG",
+      "candidate_id": "ref_1fafeac6e2f4c297",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4475014860003779060"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "中国杭州西湖秋景",
+      "provider": "qianfan_image_search",
+      "image_url": "http://hellorfimg.zcool.cn/provider_image/large/hi2243266776.jpg",
+      "candidate_id": "ref_2a16bab3e8a69459",
+      "source_page_url": "http://www.hellorf.com/image/show/hi2243266776"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "西湖秋色梦幻画卷",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/down/ducut-cover-202410-c28713be2a52c78bc27745dcbe876d82.png?for=bg",
+      "candidate_id": "ref_05170fa329d1fe7e",
+      "source_page_url": "https://quanmin.baidu.com/sv?source=share-h5&pd=qm_share_search&vid=4650554537189553541"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "? 秋季的杭州,是一幅流动的水墨画,而西湖的秋月,满觉陇的桂花",
+      "provider": "qianfan_image_search",
+      "image_url": "http://copyright.bdstatic.com/vcg/creative/8414c4244506037290688d554bac1d01.jpg@h_1280",
+      "candidate_id": "ref_8e09c9f9b9caab80",
+      "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4437773937324210838"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖的秋每一缕秋红都写满了诗情每一片橘黄都沾染了画意红枫",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/news/661f1f2d4aa819a3516b5ac7799821a1.jpeg",
+      "candidate_id": "ref_0bfc4fb0fbc8170d",
+      "source_page_url": "http://baijiahao.baidu.com/s?id=1784268286450857068&wfr=spider&for=pc"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖南山路秋天风景",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237795355_00001.jpg",
+      "candidate_id": "ref_41d70abb9312412b",
+      "source_page_url": "http://www.vcg.com/creative-video/38063908"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖秋天风景",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237772143_00001.jpg",
+      "candidate_id": "ref_4edf03045e567ab1",
+      "source_page_url": "http://www.vcg.com/creative-video/37778836"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "最近的杭州,天气好得让人不想待在室内",
+      "provider": "qianfan_image_search",
+      "image_url": "http://b0.bdstatic.com/1df1e21594e7866e416d737d70a56b20.jpg@h_1280",
+      "candidate_id": "ref_c1e2deb05d75cd92",
+      "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4453407661316339122"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "杭州西湖南山路秋天风景",
+      "provider": "qianfan_image_search",
+      "image_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237781036_00001.jpg",
+      "candidate_id": "ref_091a8e30fdb57f1f",
+      "source_page_url": "http://www.vcg.com/creative-video/38063908"
+    },
+    {
+      "query": "杭州西湖秋景实景 风景",
+      "title": "万万没想到,还能抓住深秋的尾巴,在西湖竟然能看到如此绝美的秋色",
+      "provider": "qianfan_image_search",
+      "image_url": "http://pic.rmb.bdstatic.com/bjh/f7a680ae0784d4f7f27cde78d737a32e3884.jpeg",
+      "candidate_id": "ref_1bacf328b42bcdd6",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_5475160061613429861"
+    }
+  ],
+  "reference_assets": [
+    {
+      "city": "杭州",
+      "title": "杭州西湖秋天风景",
+      "width": 1280,
+      "height": 720,
+      "sha256": "f3e2e2d9bea984df4e9647df440762bbd0fe75114bb3adb9e0ff34ea391b8c1d",
+      "asset_id": "ref_f3e2e2d9bea984df",
+      "place_id": "place_317fc6749411d659",
+      "provider": "qianfan_image_search",
+      "cached_url": "/assets/references/p_20261115_105935_390ca8/ref_f3e2e2d9bea984df.jpg",
+      "local_path": "D:\\code\\TravelGen-main\\assets\\references\\p_20261115_105935_390ca8\\ref_f3e2e2d9bea984df.jpg",
+      "place_name": "西湖",
+      "observation": {
+        "model": "doubao-seed-2-1-turbo-260628",
+        "usage": {
+          "total_tokens": 2266,
+          "prompt_tokens": 1737,
+          "completion_tokens": 529,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "analysis": {
+          "summary": "画面展现了一处临水的秋日景观，前景是平静的湖水，对岸分布着中式建筑与大片橙红色林木，左侧有垂柳类植物，整体色彩浓郁，景致清幽。",
+          "uncertain": [
+            "具体地点名称",
+            "建筑的具体功能与名称",
+            "林木的具体树种"
+          ],
+          "viewpoint": {
+            "angle": "平视",
+            "shot_size": "全景",
+            "camera_position": "地面",
+            "orientation_clues": [
+              "镜头朝向湖对岸的建筑与林木方向，前方为开阔水面"
+            ]
+          },
+          "visible_text": [],
+          "spatial_layout": [
+            "湖水占据画面下半部分，对岸的林木与建筑位于画面上半部分的湖岸沿线",
+            "左侧前景有垂柳枝条垂入画面，遮挡部分左侧湖岸与树木",
+            "几座中式建筑沿湖岸排布，掩映在林木之间",
+            "橙红色高大乔木林在建筑后方形成连续的林带"
+          ],
+          "suitable_shots": [
+            "沿湖面缓慢推进的平移镜头",
+            "从当前视角缓慢拉升的远景展示镜头",
+            "聚焦建筑与林木倒影的慢镜头"
+          ],
+          "allowed_changes": [
+            "湖面的波纹动态",
+            "光影的细微移动变化",
+            "少量植被的轻微摇曳效果"
+          ],
+          "visible_elements": [
+            "平静的湖水",
+            "橙红色高大乔木林",
+            "垂挂的柳树枝条",
+            "中式传统建筑",
+            "红色叶树",
+            "低矮绿植灌木",
+            "浅色天空"
+          ],
+          "must_keep_candidates": [
+            "临水的中式建筑群落形态",
+            "大片橙红色秋季乔木林的整体风貌",
+            "湖水倒映岸边景物的视觉特征",
+            "左侧垂柳的前景框架感"
+          ],
+          "lighting_weather_season": {
+            "season": "秋季，树木叶片多呈橙红色，符合秋季植被特征",
+            "weather": "晴朗，天空浅淡无明显云层",
+            "time_of_day": "白天，光线充足，应为晴朗时段"
+          },
+          "architecture_and_materials": [
+            "建筑为中式传统风格，带有飞檐翘角的深灰色坡屋顶",
+            "建筑墙体多为白色，部分建筑带有二层结构与户外平台",
+            "建筑门窗为深色，部分建筑门口有遮挡装饰"
+          ],
+          "unsupported_or_risky_shots": [
+            "建筑内部空间的展示镜头",
+            "绕到建筑后方的视角镜头",
+            "近距离特写建筑细节的镜头"
+          ]
+        },
+        "elapsed_s": 16.805,
+        "prompt_version": "visual_observation_v1"
+      },
+      "candidate_id": "ref_4edf03045e567ab1",
+      "original_url": "http://gossv-vcg.cfp.cn/videos/snapshot/VCG2237772143_00001.jpg",
+      "rights_status": "unknown",
+      "user_verified": true,
+      "analysis_status": "completed",
+      "source_page_url": "http://www.vcg.com/creative-video/37778836"
+    },
+    {
+      "city": "杭州",
+      "title": "最近的杭州,天气好得让人不想待在室内",
+      "width": 2812,
+      "height": 1280,
+      "sha256": "89f48855e65f4054d47365427483b09e6fa5fbfa661c508a65eab2d68c7828d8",
+      "asset_id": "ref_89f48855e65f4054",
+      "place_id": "place_317fc6749411d659",
+      "provider": "qianfan_image_search",
+      "cached_url": "/assets/references/p_20261115_105935_390ca8/ref_89f48855e65f4054.jpg",
+      "local_path": "D:\\code\\TravelGen-main\\assets\\references\\p_20261115_105935_390ca8\\ref_89f48855e65f4054.jpg",
+      "place_name": "西湖",
+      "observation": {
+        "model": "doubao-seed-2-1-turbo-260628",
+        "usage": {
+          "total_tokens": 2470,
+          "prompt_tokens": 1713,
+          "completion_tokens": 757,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "analysis": {
+          "summary": "画面展现开阔的湖泊水域，沿湖有石砌驳岸与滨水步道，步道旁分布着多种色彩的树木，远处可见连绵山脉与晴朗蓝天，整体为秋日湖滨景观。",
+          "uncertain": [
+            "具体地点名称",
+            "远处小型建筑的具体功能与名称",
+            "山脉的具体名称",
+            "湖泊的具体名称"
+          ],
+          "viewpoint": {
+            "angle": "平视",
+            "shot_size": "全景",
+            "camera_position": "地面",
+            "orientation_clues": [
+              "湖岸沿画面右侧从近向远延伸，视线沿湖岸纵向展开",
+              "远处山脉位于画面左侧远方"
+            ]
+          },
+          "visible_text": [],
+          "spatial_layout": [
+            "湖泊占据画面左侧及前景大部分区域",
+            "石砌驳岸沿湖右岸从近景向远景延伸",
+            "滨水步道位于石砌驳岸上方",
+            "树木群落分布在步道右侧及后方，沿湖岸纵向排列",
+            "远处山脉位于画面左侧远方的地平线处",
+            "蓝天占据画面上方区域"
+          ],
+          "suitable_shots": [
+            "沿湖岸横向移动的平移镜头",
+            "从湖面朝向湖岸推进的推镜头",
+            "展现湖滨全景的固定长镜头",
+            "沿湖岸向前的跟拍镜头"
+          ],
+          "allowed_changes": [
+            "水面波纹的动态变化",
+            "步道上行人的数量与位置",
+            "船只的停靠位置与数量",
+            "树叶的轻微晃动效果"
+          ],
+          "visible_elements": [
+            "湖泊水面",
+            "石砌湖岸驳坎",
+            "滨水步道",
+            "秋季彩叶树木（橙红、金黄、绿色叶片）",
+            "垂柳",
+            "远处连绵山脉",
+            "晴朗蓝天",
+            "红色路灯",
+            "停靠的小型船只",
+            "远处湖岸的小型建筑",
+            "步道上的行人"
+          ],
+          "must_keep_candidates": [
+            "开阔湖泊与石砌驳岸的滨水结构",
+            "沿湖岸分布的秋季彩叶林带的整体形态与色彩层次",
+            "远处连绵山脉的背景轮廓",
+            "滨水步道与路灯的滨水景观格局"
+          ],
+          "lighting_weather_season": {
+            "season": "秋季，树木叶片呈现橙红、金黄等秋季色彩",
+            "weather": "晴朗，天空无云",
+            "time_of_day": "白天，光线充足，应为晴朗的上午或下午"
+          },
+          "architecture_and_materials": [
+            "湖岸驳坎由块石砌筑，表面有风化痕迹，呈浅褐带灰的色调",
+            "路灯为红色灯杆，顶部有灯罩",
+            "远处湖岸有低矮的小型建筑，形态模糊",
+            "步道为硬质铺装路面"
+          ],
+          "unsupported_or_risky_shots": [
+            "进入树林内部的穿行镜头",
+            "俯瞰整个湖区的高空俯视镜头",
+            "转向湖岸后方区域的背面视角镜头",
+            "近距离拍摄远处山脉细节的特写镜头"
+          ]
+        },
+        "elapsed_s": 19.994,
+        "prompt_version": "visual_observation_v1"
+      },
+      "candidate_id": "ref_c1e2deb05d75cd92",
+      "original_url": "http://b0.bdstatic.com/1df1e21594e7866e416d737d70a56b20.jpg@h_1280",
+      "rights_status": "unknown",
+      "user_verified": true,
+      "analysis_status": "completed",
+      "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4453407661316339122"
+    },
+    {
+      "city": "杭州",
+      "title": "不得不说,杭州西湖的秋天真的太适合拍照了!",
+      "width": 1080,
+      "height": 1590,
+      "sha256": "e7a377c85341536ab4e5af213daf23744a3478e6a4ed960b32d4da7fa3aabc38",
+      "asset_id": "ref_e7a377c85341536a",
+      "place_id": "place_317fc6749411d659",
+      "provider": "qianfan_image_search",
+      "cached_url": "/assets/references/p_20261115_105935_390ca8/ref_e7a377c85341536a.png",
+      "local_path": "D:\\code\\TravelGen-main\\assets\\references\\p_20261115_105935_390ca8\\ref_e7a377c85341536a.png",
+      "place_name": "西湖",
+      "observation": {
+        "model": "doubao-seed-2-1-turbo-260628",
+        "usage": {
+          "total_tokens": 2276,
+          "prompt_tokens": 1688,
+          "completion_tokens": 588,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "analysis": {
+          "summary": "画面以红枫树枝为前景框，透过枝叶可见开阔的蓝色湖面，湖面上有一艘小船，远处是城市建筑轮廓，下半部分是湖面倒映的红枫与天空景象，整体色彩浓烈，秋意浓厚。",
+          "uncertain": [
+            "具体湖泊名称与城市名称",
+            "红枫树的具体品种",
+            "小船的具体用途与船上人员身份"
+          ],
+          "viewpoint": {
+            "angle": "平视",
+            "shot_size": "全景",
+            "camera_position": "地面",
+            "orientation_clues": [
+              "湖对岸有城市建筑群，可判断朝向为面向湖泊对岸的城市方向"
+            ]
+          },
+          "visible_text": [],
+          "spatial_layout": [
+            "红枫树枝干从画面顶部及右侧延伸入画面，构成前景框架",
+            "湖面横向贯穿画面中部，将画面分为上下实景与倒影两部分",
+            "小船位于湖面中上部偏左位置",
+            "远处城市建筑群位于湖对岸的地平线处",
+            "倒影部分与上半部分实景呈上下对称分布"
+          ],
+          "suitable_shots": [
+            "固定机位展现秋湖倒影的静帧镜头",
+            "缓慢推镜聚焦湖面小船的镜头",
+            "上下摇镜展现红枫到湖面倒影的完整景观",
+            "平移镜头展现红枫枝叶的层次"
+          ],
+          "allowed_changes": [
+            "小船的位置、移动状态",
+            "天空云量的细微变化",
+            "湖面水波的动态效果",
+            "枫叶的轻微晃动效果"
+          ],
+          "visible_elements": [
+            "红枫树（枝叶、树干）",
+            "蓝色湖面",
+            "小型木船",
+            "船上的人",
+            "远处城市建筑群轮廓",
+            "蓝天",
+            "湖面倒影（红枫、天空、树枝）",
+            "少量带绿色的树叶"
+          ],
+          "must_keep_candidates": [
+            "前景红枫的枝干形态与红叶色彩",
+            "湖面的对称倒影结构",
+            "开阔湖面与远处城市天际线的层次关系",
+            "湖面上的小船元素"
+          ],
+          "lighting_weather_season": {
+            "season": "秋季，枫叶呈鲜艳红色",
+            "weather": "晴天，天空湛蓝有少量淡云，能见度较好",
+            "time_of_day": "白天，光线充足，推测为晴朗的上午或下午"
+          },
+          "architecture_and_materials": [
+            "远处城市建筑为高低错落的楼群，外观模糊，无法辨识材质与具体色彩",
+            "小船为狭长造型，呈深褐色，疑似木质材质"
+          ],
+          "unsupported_or_risky_shots": [
+            "进入红枫树内部穿行的第一视角镜头",
+            "环绕红枫树的360度旋转镜头",
+            "飞向远处城市建筑群的大跨度航拍推进镜头",
+            "水下视角镜头"
+          ]
+        },
+        "elapsed_s": 23.203,
+        "prompt_version": "visual_observation_v1"
+      },
+      "candidate_id": "ref_4b23b30b8250e815",
+      "original_url": "http://miaobi-lite.bj.bcebos.com/miaobi/5mao/b%27LV8xNzMyMDkxNjMzLjAzODI0MjY%3D%27/0.png?authorization=bce-auth-v1%2FALTAKmda7zOvhZVbRzBLewvCMU%2F2024-11-20T08%3A33%3A54Z%2F-1%2F%2F04a2130f143eab6168692563cd13be7b996ae9a3f136908083b77f1ac920eb81",
+      "rights_status": "unknown",
+      "user_verified": true,
+      "analysis_status": "completed",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4995950021589455146"
+    },
+    {
+      "city": "杭州",
+      "title": "20分钟登顶!这是我最期待的西湖秋景观景台",
+      "width": 1080,
+      "height": 1440,
+      "sha256": "bdac15de1433af306cd0d0ea50d62c92519ee598c435506e6999157e518c0c13",
+      "asset_id": "ref_bdac15de1433af30",
+      "place_id": "place_317fc6749411d659",
+      "provider": "qianfan_image_search",
+      "cached_url": "/assets/references/p_20261115_105935_390ca8/ref_bdac15de1433af30.jpg",
+      "local_path": "D:\\code\\TravelGen-main\\assets\\references\\p_20261115_105935_390ca8\\ref_bdac15de1433af30.jpg",
+      "place_name": "西湖",
+      "observation": {
+        "model": "doubao-seed-2-1-turbo-260628",
+        "usage": {
+          "total_tokens": 2558,
+          "prompt_tokens": 1712,
+          "completion_tokens": 846,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "analysis": {
+          "summary": "画面呈现高位俯瞰视角下的城市湖滨景观，前景是秋意林木与中式建筑，中为开阔湖面、湖心岛及游船，远景是密集城市建筑群与滨水林带，天空晴朗。",
+          "uncertain": [
+            "具体城市与湖泊名称",
+            "各类建筑的具体年代与功能",
+            "精确的地理位置与方位"
+          ],
+          "viewpoint": {
+            "angle": "俯视",
+            "shot_size": "远景",
+            "camera_position": "高位",
+            "orientation_clues": [
+              "画面由近及远依次为林木建筑、湖泊、城市，呈现从高处向远方眺望的视野，无明确方位标识"
+            ]
+          },
+          "visible_text": [],
+          "spatial_layout": [
+            "前景林木与中式建筑位于画面最下方",
+            "开阔湖泊占据画面中部区域",
+            "湖心岛位于湖泊偏左位置",
+            "湖对岸滨水林带沿湖横向分布在湖泊远端",
+            "城市建筑群位于滨水林带后方、画面上部",
+            "高塔建筑位于远景城市建筑群中上部偏右"
+          ],
+          "suitable_shots": [
+            "高空俯瞰大远景展示湖城整体格局",
+            "从前景林木向湖面与城市推进的推镜头",
+            "横向扫过湖面与城市天际线的移镜头",
+            "聚焦湖心岛与特色游船的中景镜头"
+          ],
+          "allowed_changes": [
+            "湖面游船的数量、具体位置与行驶状态",
+            "天空的云彩细节",
+            "林木叶片的光影明暗变化",
+            "城市建筑窗户的灯光细节"
+          ],
+          "visible_elements": [
+            "前景秋季彩叶林木",
+            "前景中式坡屋顶建筑",
+            "开阔蓝色湖泊",
+            "湖心小岛（岛上有树木、中式亭阁）",
+            "湖面游船（含黄色龙头造型游船、小型船只）",
+            "湖对岸滨水林带",
+            "湖对岸中式红顶建筑",
+            "远景密集城市高层建筑群",
+            "远景城市电视塔类高塔建筑",
+            "晴朗蓝色天空"
+          ],
+          "must_keep_candidates": [
+            "开阔湖泊的整体形态与湖心岛的位置、形态",
+            "湖对岸滨水林带与城市建筑群的层次关系",
+            "前景秋季彩叶林木与中式建筑的景观特征",
+            "黄色龙头游船的造型特征",
+            "远景城市天际线的整体轮廓与高塔的位置"
+          ],
+          "lighting_weather_season": {
+            "season": "秋季，林木叶片呈现黄、橙、红等秋季色彩",
+            "weather": "晴朗，天空湛蓝，能见度较好",
+            "time_of_day": "白天，光线充足，疑似上午或下午的斜射光照"
+          },
+          "architecture_and_materials": [
+            "前景中式建筑：深灰色坡屋顶，浅色墙体，传统中式屋顶形制",
+            "湖心岛中式亭阁：深色坡屋顶，传统木构形制",
+            "湖对岸红顶建筑：红色坡屋顶，浅色墙体，多层中式风格建筑",
+            "远景城市建筑：多为高层现代楼宇，外立面以玻璃、混凝土为主，色彩包含米白、浅黄、深灰等，形态以方正板式、塔式为主",
+            "黄色游船：整体明黄色，船头为龙头造型，多层结构，带有传统建筑样式的顶篷"
+          ],
+          "unsupported_or_risky_shots": [
+            "湖面以下的水下视角镜头",
+            "城市建筑内部的镜头",
+            "湖心岛背面的视角镜头",
+            "贴近地面的低角度仰拍镜头"
+          ]
+        },
+        "elapsed_s": 22.569,
+        "prompt_version": "visual_observation_v1"
+      },
+      "candidate_id": "ref_355d11c1287ae8be",
+      "original_url": "http://b0.bdstatic.com/501b220611a8dae50f762cd7789c2dfe.jpg",
+      "rights_status": "unknown",
+      "user_verified": true,
+      "analysis_status": "completed",
+      "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4220357461643682451"
+    }
+  ],
+  "visual_profile": {
+    "city": "杭州",
+    "place_id": "place_317fc6749411d659",
+    "must_keep": [
+      "临水的中式建筑群落形态",
+      "大片橙红色秋季乔木林的整体风貌",
+      "湖水倒映岸边景物的视觉特征",
+      "左侧垂柳的前景框架感",
+      "开阔湖泊与石砌驳岸的滨水结构",
+      "沿湖岸分布的秋季彩叶林带的整体形态与色彩层次",
+      "远处连绵山脉的背景轮廓",
+      "滨水步道与路灯的滨水景观格局",
+      "前景红枫的枝干形态与红叶色彩",
+      "湖面的对称倒影结构",
+      "开阔湖面与远处城市天际线的层次关系",
+      "湖面上的小船元素",
+      "开阔湖泊的整体形态与湖心岛的位置、形态",
+      "湖对岸滨水林带与城市建筑群的层次关系",
+      "前景秋季彩叶林木与中式建筑的景观特征",
+      "黄色龙头游船的造型特征",
+      "远景城市天际线的整体轮廓与高塔的位置"
+    ],
+    "uncertain": [
+      "具体地点名称",
+      "建筑的具体功能与名称",
+      "林木的具体树种",
+      "远处小型建筑的具体功能与名称",
+      "山脉的具体名称",
+      "湖泊的具体名称",
+      "具体湖泊名称与城市名称",
+      "红枫树的具体品种",
+      "小船的具体用途与船上人员身份",
+      "具体城市与湖泊名称",
+      "各类建筑的具体年代与功能",
+      "精确的地理位置与方位"
+    ],
+    "place_name": "西湖",
+    "view_catalog": [
+      {
+        "summary": "画面展现了一处临水的秋日景观，前景是平静的湖水，对岸分布着中式建筑与大片橙红色林木，左侧有垂柳类植物，整体色彩浓郁，景致清幽。",
+        "asset_id": "ref_f3e2e2d9bea984df",
+        "viewpoint": {
+          "angle": "平视",
+          "shot_size": "全景",
+          "camera_position": "地面",
+          "orientation_clues": [
+            "镜头朝向湖对岸的建筑与林木方向，前方为开阔水面"
+          ]
+        },
+        "spatial_layout": [
+          "湖水占据画面下半部分，对岸的林木与建筑位于画面上半部分的湖岸沿线",
+          "左侧前景有垂柳枝条垂入画面，遮挡部分左侧湖岸与树木",
+          "几座中式建筑沿湖岸排布，掩映在林木之间",
+          "橙红色高大乔木林在建筑后方形成连续的林带"
+        ],
+        "suitable_shots": [
+          "沿湖面缓慢推进的平移镜头",
+          "从当前视角缓慢拉升的远景展示镜头",
+          "聚焦建筑与林木倒影的慢镜头"
+        ],
+        "allowed_changes": [
+          "湖面的波纹动态",
+          "光影的细微移动变化",
+          "少量植被的轻微摇曳效果"
+        ],
+        "visible_elements": [
+          "平静的湖水",
+          "橙红色高大乔木林",
+          "垂挂的柳树枝条",
+          "中式传统建筑",
+          "红色叶树",
+          "低矮绿植灌木",
+          "浅色天空"
+        ],
+        "must_keep_candidates": [
+          "临水的中式建筑群落形态",
+          "大片橙红色秋季乔木林的整体风貌",
+          "湖水倒映岸边景物的视觉特征",
+          "左侧垂柳的前景框架感"
+        ],
+        "lighting_weather_season": {
+          "season": "秋季，树木叶片多呈橙红色，符合秋季植被特征",
+          "weather": "晴朗，天空浅淡无明显云层",
+          "time_of_day": "白天，光线充足，应为晴朗时段"
+        },
+        "architecture_and_materials": [
+          "建筑为中式传统风格，带有飞檐翘角的深灰色坡屋顶",
+          "建筑墙体多为白色，部分建筑带有二层结构与户外平台",
+          "建筑门窗为深色，部分建筑门口有遮挡装饰"
+        ],
+        "unsupported_or_risky_shots": [
+          "建筑内部空间的展示镜头",
+          "绕到建筑后方的视角镜头",
+          "近距离特写建筑细节的镜头"
+        ]
+      },
+      {
+        "summary": "画面展现开阔的湖泊水域，沿湖有石砌驳岸与滨水步道，步道旁分布着多种色彩的树木，远处可见连绵山脉与晴朗蓝天，整体为秋日湖滨景观。",
+        "asset_id": "ref_89f48855e65f4054",
+        "viewpoint": {
+          "angle": "平视",
+          "shot_size": "全景",
+          "camera_position": "地面",
+          "orientation_clues": [
+            "湖岸沿画面右侧从近向远延伸，视线沿湖岸纵向展开",
+            "远处山脉位于画面左侧远方"
+          ]
+        },
+        "spatial_layout": [
+          "湖泊占据画面左侧及前景大部分区域",
+          "石砌驳岸沿湖右岸从近景向远景延伸",
+          "滨水步道位于石砌驳岸上方",
+          "树木群落分布在步道右侧及后方，沿湖岸纵向排列",
+          "远处山脉位于画面左侧远方的地平线处",
+          "蓝天占据画面上方区域"
+        ],
+        "suitable_shots": [
+          "沿湖岸横向移动的平移镜头",
+          "从湖面朝向湖岸推进的推镜头",
+          "展现湖滨全景的固定长镜头",
+          "沿湖岸向前的跟拍镜头"
+        ],
+        "allowed_changes": [
+          "水面波纹的动态变化",
+          "步道上行人的数量与位置",
+          "船只的停靠位置与数量",
+          "树叶的轻微晃动效果"
+        ],
+        "visible_elements": [
+          "湖泊水面",
+          "石砌湖岸驳坎",
+          "滨水步道",
+          "秋季彩叶树木（橙红、金黄、绿色叶片）",
+          "垂柳",
+          "远处连绵山脉",
+          "晴朗蓝天",
+          "红色路灯",
+          "停靠的小型船只",
+          "远处湖岸的小型建筑",
+          "步道上的行人"
+        ],
+        "must_keep_candidates": [
+          "开阔湖泊与石砌驳岸的滨水结构",
+          "沿湖岸分布的秋季彩叶林带的整体形态与色彩层次",
+          "远处连绵山脉的背景轮廓",
+          "滨水步道与路灯的滨水景观格局"
+        ],
+        "lighting_weather_season": {
+          "season": "秋季，树木叶片呈现橙红、金黄等秋季色彩",
+          "weather": "晴朗，天空无云",
+          "time_of_day": "白天，光线充足，应为晴朗的上午或下午"
+        },
+        "architecture_and_materials": [
+          "湖岸驳坎由块石砌筑，表面有风化痕迹，呈浅褐带灰的色调",
+          "路灯为红色灯杆，顶部有灯罩",
+          "远处湖岸有低矮的小型建筑，形态模糊",
+          "步道为硬质铺装路面"
+        ],
+        "unsupported_or_risky_shots": [
+          "进入树林内部的穿行镜头",
+          "俯瞰整个湖区的高空俯视镜头",
+          "转向湖岸后方区域的背面视角镜头",
+          "近距离拍摄远处山脉细节的特写镜头"
+        ]
+      },
+      {
+        "summary": "画面以红枫树枝为前景框，透过枝叶可见开阔的蓝色湖面，湖面上有一艘小船，远处是城市建筑轮廓，下半部分是湖面倒映的红枫与天空景象，整体色彩浓烈，秋意浓厚。",
+        "asset_id": "ref_e7a377c85341536a",
+        "viewpoint": {
+          "angle": "平视",
+          "shot_size": "全景",
+          "camera_position": "地面",
+          "orientation_clues": [
+            "湖对岸有城市建筑群，可判断朝向为面向湖泊对岸的城市方向"
+          ]
+        },
+        "spatial_layout": [
+          "红枫树枝干从画面顶部及右侧延伸入画面，构成前景框架",
+          "湖面横向贯穿画面中部，将画面分为上下实景与倒影两部分",
+          "小船位于湖面中上部偏左位置",
+          "远处城市建筑群位于湖对岸的地平线处",
+          "倒影部分与上半部分实景呈上下对称分布"
+        ],
+        "suitable_shots": [
+          "固定机位展现秋湖倒影的静帧镜头",
+          "缓慢推镜聚焦湖面小船的镜头",
+          "上下摇镜展现红枫到湖面倒影的完整景观",
+          "平移镜头展现红枫枝叶的层次"
+        ],
+        "allowed_changes": [
+          "小船的位置、移动状态",
+          "天空云量的细微变化",
+          "湖面水波的动态效果",
+          "枫叶的轻微晃动效果"
+        ],
+        "visible_elements": [
+          "红枫树（枝叶、树干）",
+          "蓝色湖面",
+          "小型木船",
+          "船上的人",
+          "远处城市建筑群轮廓",
+          "蓝天",
+          "湖面倒影（红枫、天空、树枝）",
+          "少量带绿色的树叶"
+        ],
+        "must_keep_candidates": [
+          "前景红枫的枝干形态与红叶色彩",
+          "湖面的对称倒影结构",
+          "开阔湖面与远处城市天际线的层次关系",
+          "湖面上的小船元素"
+        ],
+        "lighting_weather_season": {
+          "season": "秋季，枫叶呈鲜艳红色",
+          "weather": "晴天，天空湛蓝有少量淡云，能见度较好",
+          "time_of_day": "白天，光线充足，推测为晴朗的上午或下午"
+        },
+        "architecture_and_materials": [
+          "远处城市建筑为高低错落的楼群，外观模糊，无法辨识材质与具体色彩",
+          "小船为狭长造型，呈深褐色，疑似木质材质"
+        ],
+        "unsupported_or_risky_shots": [
+          "进入红枫树内部穿行的第一视角镜头",
+          "环绕红枫树的360度旋转镜头",
+          "飞向远处城市建筑群的大跨度航拍推进镜头",
+          "水下视角镜头"
+        ]
+      },
+      {
+        "summary": "画面呈现高位俯瞰视角下的城市湖滨景观，前景是秋意林木与中式建筑，中为开阔湖面、湖心岛及游船，远景是密集城市建筑群与滨水林带，天空晴朗。",
+        "asset_id": "ref_bdac15de1433af30",
+        "viewpoint": {
+          "angle": "俯视",
+          "shot_size": "远景",
+          "camera_position": "高位",
+          "orientation_clues": [
+            "画面由近及远依次为林木建筑、湖泊、城市，呈现从高处向远方眺望的视野，无明确方位标识"
+          ]
+        },
+        "spatial_layout": [
+          "前景林木与中式建筑位于画面最下方",
+          "开阔湖泊占据画面中部区域",
+          "湖心岛位于湖泊偏左位置",
+          "湖对岸滨水林带沿湖横向分布在湖泊远端",
+          "城市建筑群位于滨水林带后方、画面上部",
+          "高塔建筑位于远景城市建筑群中上部偏右"
+        ],
+        "suitable_shots": [
+          "高空俯瞰大远景展示湖城整体格局",
+          "从前景林木向湖面与城市推进的推镜头",
+          "横向扫过湖面与城市天际线的移镜头",
+          "聚焦湖心岛与特色游船的中景镜头"
+        ],
+        "allowed_changes": [
+          "湖面游船的数量、具体位置与行驶状态",
+          "天空的云彩细节",
+          "林木叶片的光影明暗变化",
+          "城市建筑窗户的灯光细节"
+        ],
+        "visible_elements": [
+          "前景秋季彩叶林木",
+          "前景中式坡屋顶建筑",
+          "开阔蓝色湖泊",
+          "湖心小岛（岛上有树木、中式亭阁）",
+          "湖面游船（含黄色龙头造型游船、小型船只）",
+          "湖对岸滨水林带",
+          "湖对岸中式红顶建筑",
+          "远景密集城市高层建筑群",
+          "远景城市电视塔类高塔建筑",
+          "晴朗蓝色天空"
+        ],
+        "must_keep_candidates": [
+          "开阔湖泊的整体形态与湖心岛的位置、形态",
+          "湖对岸滨水林带与城市建筑群的层次关系",
+          "前景秋季彩叶林木与中式建筑的景观特征",
+          "黄色龙头游船的造型特征",
+          "远景城市天际线的整体轮廓与高塔的位置"
+        ],
+        "lighting_weather_season": {
+          "season": "秋季，林木叶片呈现黄、橙、红等秋季色彩",
+          "weather": "晴朗，天空湛蓝，能见度较好",
+          "time_of_day": "白天，光线充足，疑似上午或下午的斜射光照"
+        },
+        "architecture_and_materials": [
+          "前景中式建筑：深灰色坡屋顶，浅色墙体，传统中式屋顶形制",
+          "湖心岛中式亭阁：深色坡屋顶，传统木构形制",
+          "湖对岸红顶建筑：红色坡屋顶，浅色墙体，多层中式风格建筑",
+          "远景城市建筑：多为高层现代楼宇，外立面以玻璃、混凝土为主，色彩包含米白、浅黄、深灰等，形态以方正板式、塔式为主",
+          "黄色游船：整体明黄色，船头为龙头造型，多层结构，带有传统建筑样式的顶篷"
+        ],
+        "unsupported_or_risky_shots": [
+          "湖面以下的水下视角镜头",
+          "城市建筑内部的镜头",
+          "湖心岛背面的视角镜头",
+          "贴近地面的低角度仰拍镜头"
+        ]
+      }
+    ],
+    "allowed_changes": [
+      "湖面的波纹动态",
+      "光影的细微移动变化",
+      "少量植被的轻微摇曳效果",
+      "水面波纹的动态变化",
+      "步道上行人的数量与位置",
+      "船只的停靠位置与数量",
+      "树叶的轻微晃动效果",
+      "小船的位置、移动状态",
+      "天空云量的细微变化",
+      "湖面水波的动态效果",
+      "枫叶的轻微晃动效果",
+      "湖面游船的数量、具体位置与行驶状态",
+      "天空的云彩细节",
+      "林木叶片的光影明暗变化",
+      "城市建筑窗户的灯光细节"
+    ],
+    "profile_version": "place_visual_profile_v1",
+    "stable_features": [
+      {
+        "text": "临水的中式建筑群落形态",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ]
+      },
+      {
+        "text": "大片橙红色秋季乔木林的整体风貌",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ]
+      },
+      {
+        "text": "湖水倒映岸边景物的视觉特征",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ]
+      },
+      {
+        "text": "左侧垂柳的前景框架感",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_f3e2e2d9bea984df"
+        ]
+      },
+      {
+        "text": "开阔湖泊与石砌驳岸的滨水结构",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_89f48855e65f4054"
+        ]
+      },
+      {
+        "text": "沿湖岸分布的秋季彩叶林带的整体形态与色彩层次",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_89f48855e65f4054"
+        ]
+      },
+      {
+        "text": "远处连绵山脉的背景轮廓",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_89f48855e65f4054"
+        ]
+      },
+      {
+        "text": "滨水步道与路灯的滨水景观格局",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_89f48855e65f4054"
+        ]
+      },
+      {
+        "text": "前景红枫的枝干形态与红叶色彩",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      },
+      {
+        "text": "湖面的对称倒影结构",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      },
+      {
+        "text": "开阔湖面与远处城市天际线的层次关系",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      },
+      {
+        "text": "湖面上的小船元素",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_e7a377c85341536a"
+        ]
+      },
+      {
+        "text": "开阔湖泊的整体形态与湖心岛的位置、形态",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      },
+      {
+        "text": "湖对岸滨水林带与城市建筑群的层次关系",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      },
+      {
+        "text": "前景秋季彩叶林木与中式建筑的景观特征",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      },
+      {
+        "text": "黄色龙头游船的造型特征",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      },
+      {
+        "text": "远景城市天际线的整体轮廓与高塔的位置",
+        "strength": "image_observed",
+        "evidence_asset_ids": [
+          "ref_bdac15de1433af30"
+        ]
+      }
+    ],
+    "visible_elements": [
+      "平静的湖水",
+      "橙红色高大乔木林",
+      "垂挂的柳树枝条",
+      "中式传统建筑",
+      "红色叶树",
+      "低矮绿植灌木",
+      "浅色天空",
+      "湖泊水面",
+      "石砌湖岸驳坎",
+      "滨水步道",
+      "秋季彩叶树木（橙红、金黄、绿色叶片）",
+      "垂柳",
+      "远处连绵山脉",
+      "晴朗蓝天",
+      "红色路灯",
+      "停靠的小型船只",
+      "远处湖岸的小型建筑",
+      "步道上的行人",
+      "红枫树（枝叶、树干）",
+      "蓝色湖面",
+      "小型木船",
+      "船上的人",
+      "远处城市建筑群轮廓",
+      "蓝天",
+      "湖面倒影（红枫、天空、树枝）",
+      "少量带绿色的树叶",
+      "前景秋季彩叶林木",
+      "前景中式坡屋顶建筑",
+      "开阔蓝色湖泊",
+      "湖心小岛（岛上有树木、中式亭阁）"
+    ],
+    "analysis_failures": [],
+    "unsupported_shots": [],
+    "reference_asset_ids": [
+      "ref_f3e2e2d9bea984df",
+      "ref_89f48855e65f4054",
+      "ref_e7a377c85341536a",
+      "ref_bdac15de1433af30"
+    ],
+    "user_verified_place_identity": true
+  },
+  "reference_version": 1,
+  "visual_assets": {
+    "kb_images": [
+      {
+        "name": "西湖",
+        "path": "images/hz-xihu_1.jpg",
+        "url": "https://unsplash.com/photos/brown-wooden-gazebo-near-body-of-water-during-night-time-n4018exJ9kw",
+        "license": "Unsplash License",
+        "alt": "brown wooden gazebo near body of water during night time"
+      },
+      {
+        "name": "西湖",
+        "path": "images/hz-xihu_2.jpg",
+        "url": "https://unsplash.com/photos/a-boat-floating-on-top-of-a-lake-next-to-a-tall-building-udBx7xseX2g",
+        "license": "Unsplash License",
+        "alt": "A boat floating on top of a lake next to a tall building"
+      },
+      {
+        "name": "西湖",
+        "path": "images/hz-xihu_3.jpg",
+        "url": "https://unsplash.com/photos/gray-pergula-between-green-grass-GEjGkc7Tb7Y",
+        "license": "Unsplash License",
+        "alt": "gray pergula between green grass"
+      },
+      {
+        "name": "雷峰塔",
+        "path": "images/hz-leifengta_1.jpg",
+        "url": "https://unsplash.com/photos/brown-and-green-temple-surrounded-by-green-trees-under-blue-sky-during-daytime-EuXRRkIu31s",
+        "license": "Unsplash License",
+        "alt": "brown and green temple surrounded by green trees under blue sky during daytime"
+      },
+      {
+        "name": "雷峰塔",
+        "path": "images/hz-leifengta_2.jpg",
+        "url": "https://unsplash.com/photos/a-large-body-of-water-surrounded-by-mountains-MsyIOw1Pb8E",
+        "license": "Unsplash License",
+        "alt": "A large body of water surrounded by mountains"
+      },
+      {
+        "name": "雷峰塔",
+        "path": "images/hz-leifengta_3.jpg",
+        "url": "https://unsplash.com/photos/a-tall-tower-sitting-on-top-of-a-lush-green-hillside-8zPdaDzRHcY",
+        "license": "Unsplash License",
+        "alt": "a tall tower sitting on top of a lush green hillside"
+      }
+    ],
+    "ref_images": [
+      {
+        "asset_id": "ref_f3e2e2d9bea984df",
+        "name": "西湖",
+        "url": "/assets/references/p_20261115_105935_390ca8/ref_f3e2e2d9bea984df.jpg",
+        "source_page_url": "http://www.vcg.com/creative-video/37778836",
+        "user_verified": true,
+        "rights_status": "unknown"
+      },
+      {
+        "asset_id": "ref_89f48855e65f4054",
+        "name": "西湖",
+        "url": "/assets/references/p_20261115_105935_390ca8/ref_89f48855e65f4054.jpg",
+        "source_page_url": "https://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4453407661316339122",
+        "user_verified": true,
+        "rights_status": "unknown"
+      },
+      {
+        "asset_id": "ref_e7a377c85341536a",
+        "name": "西湖",
+        "url": "/assets/references/p_20261115_105935_390ca8/ref_e7a377c85341536a.png",
+        "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4995950021589455146",
+        "user_verified": true,
+        "rights_status": "unknown"
+      },
+      {
+        "asset_id": "ref_bdac15de1433af30",
+        "name": "西湖",
+        "url": "/assets/references/p_20261115_105935_390ca8/ref_bdac15de1433af30.jpg",
+        "source_page_url": "http://mbd.baidu.com/newspage/data/dtlandingsuper?nid=dt_4220357461643682451",
+        "user_verified": true,
+        "rights_status": "unknown"
+      }
+    ]
+  },
+  "voice": {
+    "status": "selected",
+    "version": 1,
+    "source": "preset",
+    "voice_id": "voice_01_female_fresh",
+    "name": "清新探索女声",
+    "description": "年轻清亮女高音、音质纤细通透",
+    "reference_path": "D:\\code\\TravelGen-main\\assets\\media\\voices\\01_清新探索_女声.wav",
+    "preview_url": "/assets/media/voices/01_清新探索_女声.wav?v=31052a06d831",
+    "reference_sha256": "31052a06d83162dd4c599b89adcc6fea4f2c07e155ef992365700da0ffe90d7d"
+  },
+  "music": {
+    "status": "selected",
+    "version": 1,
+    "recommendation_status": "none",
+    "recommendation": null,
+    "warning": null,
+    "selected": {
+      "bgm_id": "bgm_04",
+      "scene": "景区推荐",
+      "scene_type": "景区推荐",
+      "title": "Serene View",
+      "artist": "Arulo",
+      "duration": "01:54",
+      "description": "舒缓、开阔、氛围感；适合湖泊、水乡、山林和慢镜头",
+      "preview_url": "/assets/media/bgm/02_scenic_recommendation/01_Serene_View__Arulo.mp3",
+      "local_path": "D:\\code\\TravelGen-main\\assets\\media\\bgm\\02_scenic_recommendation\\01_Serene_View__Arulo.mp3",
+      "source_page": "https://mixkit.co/free-stock-music/tag/travel/",
+      "license": "Mixkit Stock Music Free License"
+    }
+  },
+  "voice_tasks": [],
+  "segment_tasks": [
+    "st_20261115_114646_5e763a",
+    "st_20261115_114656_86c1a2",
+    "st_20261115_114906_769833",
+    "st_20261115_114907_98f4a1"
+  ],
+  "render_tasks": [],
+  "render": {
+    "status": "none",
+    "version": 0
+  },
+  "final_video": {
+    "status": "none",
+    "url": "",
+    "preview_url": "",
+    "duration_s": 0,
+    "resolution": "1080p",
+    "aspect_ratio": "16:9"
+  },
+  "safety": {
+    "checks": [
+      {
+        "note": "知识库事实来源",
+        "type": "content",
+        "result": "pass"
+      },
+      {
+        "note": "已保留搜索来源页，发布前需人工复核",
+        "type": "copyright",
+        "result": "review"
+      },
+      {
+        "note": "搜索结果不自动授予商用许可",
+        "type": "license",
+        "result": "unknown"
+      }
+    ],
+    "passed": false
+  },
+  "created_at": "2026-11-15T02:59:35.337723+00:00",
+  "updated_at": "2026-11-15T03:51:10.590133+00:00",
+  "name": "西湖的秋",
+  "draft": {
+    "references": {
+      "autoOrder": false,
+      "reviewing": true,
+      "selectedIds": [
+        "ref_4edf03045e567ab1",
+        "ref_c1e2deb05d75cd92",
+        "ref_4b23b30b8250e815",
+        "ref_355d11c1287ae8be"
+      ]
+    }
+  },
+  "deleted_at": null,
+  "interrupted_stage": null,
+  "copywriting_text": "【0-5s】远赴杭州惊鸿宴\n【5-10s】橙黄红绿最美时\n【10-15s】世界遗产，秋色映白墙。\n【15-20s】雷峰塔畔，湖城共秋色。",
+  "segment_results": {
+    "seg_01": {
+      "segment_id": "seg_01",
+      "shot_ids": [
+        1
+      ],
+      "status": "completed",
+      "video_url": "/assets/videos/p_20261115_105935_390ca8/seg_01/st_20261115_114646_5e763a_normalized_av.mp4",
+      "source_video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/5taya-74641151116202-tgc_ce200f0ca281caffff00000000000000000000546114417497120/cgt-20261115114647-ayat5.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261115%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261115T034839Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=036bfbd1c23c16677e58a5d8b90b4d2dd38ea088ed61259660065bc5675365f8&X-Tos-SignedHeaders=host",
+      "raw_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_01\\st_20261115_114646_5e763a_raw.mp4",
+      "normalized_av_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_01\\st_20261115_114646_5e763a_normalized_av.mp4",
+      "native_audio_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_01\\st_20261115_114646_5e763a_native_audio.wav",
+      "audio_qa": {
+        "status": "passed",
+        "has_audio": true,
+        "duration_seconds": 6.08,
+        "expected_duration_seconds": 6.0,
+        "duration_ok": true,
+        "head_silence_seconds": 2.46,
+        "head_activity_warning": false,
+        "tail_silence_seconds": 1.64,
+        "tail_activity_warning": false,
+        "speech_level_p90_dbfs": -17.77,
+        "music_detection": "not_available",
+        "bgm_policy": "forbidden_by_prompt_manual_review_supported"
+      },
+      "error": null,
+      "voice_reference_sha256": "31052a06d83162dd4c599b89adcc6fea4f2c07e155ef992365700da0ffe90d7d",
+      "voice_version": 1,
+      "narration_hash": "143cb7031912b9436ea6bee1d2a13516d54554be163744c2397c78e4055baced",
+      "prompt_hash": "e61fe61f9a9329c1f631a88984112574d8dfbf11595d0805f92306f0cd4a1e09",
+      "reference_asset_ids": [
+        "ref_f3e2e2d9bea984df"
+      ],
+      "external_task_id": "cgt-20261115114647-ayat5",
+      "task_id": "st_20261115_114646_5e763a"
+    },
+    "seg_02": {
+      "segment_id": "seg_02",
+      "shot_ids": [
+        2
+      ],
+      "status": "completed",
+      "video_url": "/assets/videos/p_20261115_105935_390ca8/seg_02/st_20261115_114656_86c1a2_normalized_av.mp4",
+      "source_video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/rlz12-00741151116202-tgc_6847d4cae281caffff00000000000000000000944324417497120/cgt-20261115114700-21zlr.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261115%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261115T034812Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=abee6c502902fe002afe5190ccc0eaf4842418fa3c0634055cb1721729dba091&X-Tos-SignedHeaders=host",
+      "raw_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_02\\st_20261115_114656_86c1a2_raw.mp4",
+      "normalized_av_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_02\\st_20261115_114656_86c1a2_normalized_av.mp4",
+      "native_audio_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_02\\st_20261115_114656_86c1a2_native_audio.wav",
+      "audio_qa": {
+        "status": "passed",
+        "has_audio": true,
+        "duration_seconds": 6.08,
+        "expected_duration_seconds": 6.0,
+        "duration_ok": true,
+        "head_silence_seconds": 3.06,
+        "head_activity_warning": false,
+        "tail_silence_seconds": 0.04,
+        "tail_activity_warning": true,
+        "speech_level_p90_dbfs": -17.96,
+        "music_detection": "not_available",
+        "bgm_policy": "forbidden_by_prompt_manual_review_supported"
+      },
+      "error": null,
+      "voice_reference_sha256": "31052a06d83162dd4c599b89adcc6fea4f2c07e155ef992365700da0ffe90d7d",
+      "voice_version": 1,
+      "narration_hash": "c91b5ba52601cba154143a06aaa964e611dd63663dfdcd36eb5152365977d4a1",
+      "prompt_hash": "20f4d2797f702c047357852b03caa0bda66f0ddfc29d7c1bb1b1bea7d6da8586",
+      "reference_asset_ids": [
+        "ref_89f48855e65f4054"
+      ],
+      "external_task_id": "cgt-20261115114700-21zlr",
+      "task_id": "st_20261115_114656_86c1a2"
+    },
+    "seg_03": {
+      "segment_id": "seg_03",
+      "shot_ids": [
+        3
+      ],
+      "status": "completed",
+      "video_url": "/assets/videos/p_20261115_105935_390ca8/seg_03/st_20261115_114906_769833_normalized_av.mp4",
+      "source_video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/iyu5e-51941151116202-tgc_856dd2461c51caffff00000000000000000000165165417497120/cgt-20261115114915-e5uyi.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261115%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261115T035030Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=88612f90242abec6548d637001d7c93f9095223a6eb2c85df7640bc711cac133&X-Tos-SignedHeaders=host",
+      "raw_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_03\\st_20261115_114906_769833_raw.mp4",
+      "normalized_av_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_03\\st_20261115_114906_769833_normalized_av.mp4",
+      "native_audio_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_03\\st_20261115_114906_769833_native_audio.wav",
+      "audio_qa": {
+        "status": "passed",
+        "has_audio": true,
+        "duration_seconds": 5.056,
+        "expected_duration_seconds": 5.0,
+        "duration_ok": true,
+        "head_silence_seconds": 0.0,
+        "head_activity_warning": true,
+        "tail_silence_seconds": 0.016,
+        "tail_activity_warning": true,
+        "speech_level_p90_dbfs": -44.83,
+        "music_detection": "not_available",
+        "bgm_policy": "forbidden_by_prompt_manual_review_supported"
+      },
+      "error": null,
+      "voice_reference_sha256": "31052a06d83162dd4c599b89adcc6fea4f2c07e155ef992365700da0ffe90d7d",
+      "voice_version": 1,
+      "narration_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "prompt_hash": "1797f713e14ff00dcfd2888999b21e92e85f07175b6a480e0a1896b9d490ee9d",
+      "reference_asset_ids": [
+        "ref_e7a377c85341536a"
+      ],
+      "external_task_id": "cgt-20261115114915-e5uyi",
+      "task_id": "st_20261115_114906_769833"
+    },
+    "seg_04": {
+      "segment_id": "seg_04",
+      "shot_ids": [
+        4
+      ],
+      "status": "completed",
+      "video_url": "/assets/videos/p_20261115_105935_390ca8/seg_04/st_20261115_114907_98f4a1_normalized_av.mp4",
+      "source_video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/qczpy-90941151116202-tgc_498b369ffd51caffff00000000000000000000938455417497120/cgt-20261115114909-ypzcq.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261115%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261115T035027Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=17c7bc0184c1ce6b5d9cd8f387d18dc139c9edfc03f86e3e01d994e3ca3697af&X-Tos-SignedHeaders=host",
+      "raw_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_04\\st_20261115_114907_98f4a1_raw.mp4",
+      "normalized_av_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_04\\st_20261115_114907_98f4a1_normalized_av.mp4",
+      "native_audio_path": "D:\\code\\TravelGen-main\\assets\\videos\\p_20261115_105935_390ca8\\seg_04\\st_20261115_114907_98f4a1_native_audio.wav",
+      "audio_qa": {
+        "status": "passed",
+        "has_audio": true,
+        "duration_seconds": 8.064,
+        "expected_duration_seconds": 8.0,
+        "duration_ok": true,
+        "head_silence_seconds": 0.52,
+        "head_activity_warning": false,
+        "tail_silence_seconds": 0.584,
+        "tail_activity_warning": false,
+        "speech_level_p90_dbfs": -17.84,
+        "music_detection": "not_available",
+        "bgm_policy": "forbidden_by_prompt_manual_review_supported"
+      },
+      "error": null,
+      "voice_reference_sha256": "31052a06d83162dd4c599b89adcc6fea4f2c07e155ef992365700da0ffe90d7d",
+      "voice_version": 1,
+      "narration_hash": "8d84819c078cb77fb6fe4190c703c8292fddd5457c510b86cb0bd76aa441da4a",
+      "prompt_hash": "e504a0805c4d4130a332d653f84cbf4cb678681e8662c39e428d3aa39b37f636",
+      "reference_asset_ids": [
+        "ref_bdac15de1433af30"
+      ],
+      "external_task_id": "cgt-20261115114909-ypzcq",
+      "task_id": "st_20261115_114907_98f4a1"
+    }
+  },
+  "active_segment_ids": []
+}

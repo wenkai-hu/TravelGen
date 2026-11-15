@@ -29,7 +29,7 @@ python app.py
 9. `GET /api/tasks/{task_id}` 轮询音色、Segment 或渲染任务。
 10. `POST /api/projects/{id}/render` 拼接原生音视频并生成最终版本。
 
-旧 `/api/v1/*` 一键接口仅为兼容已有调用方，不参与新的 Project 工作流。
+旧 `/api/v1/*` 一键接口已下线（无鉴权、产物只落 experiments/ 文件），请统一走上述 `/api/*`。
 
 ## Segment 规则
 

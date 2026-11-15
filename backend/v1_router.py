@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 """Project 化分阶段接口：Storyboard → 音色/BGM → Seedance Shot → 双版本 Render。
-
-- 新旧共存：本 router 提供 /api/ 前缀的 V1 接口，旧 /api/v1/* 在 app.py 原样保留
 - 分阶段：创建项目 → 搜图 → 方案确认 → 一图一镜分镜 → 音色/BGM → Shot → 双版本成片
 - 内部 Segment 记录保留给渲染和旧项目；新项目按 Shot 发起生成请求
 """
@@ -337,6 +335,7 @@ async def _run_reference_search(project: P.Project):
                 provider,
                 project.request.get("city", ""),
                 project.request.get("location", ""),
+                project.request.get("theme", ""),
             )
         unique, seen = [], set()
         for candidate in candidates:
@@ -1222,7 +1221,7 @@ async def get_project(pid: str, user: str = Depends(get_current_user)):
     return project.to_dict()
 
 
-# ---- 知识库检索（V1 体系别名，行为同 /api/v1/kb/search） ----
+# ---- 知识库检索 ----
 
 @router.get("/kb/search")
 async def search_kb(q: str, top_k: int = 5):

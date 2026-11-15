@@ -56,7 +56,7 @@ const form = reactive({
   duration_s: DURATION_RANGE.default,
   aspect_ratio: "9:16",
   resolution: "1080p",
-  video_model: "seedance-2.0-pro",
+  video_model: "seedance-2.5",
   description: "",
 });
 const inputDraft = useInputDraft(form, message);

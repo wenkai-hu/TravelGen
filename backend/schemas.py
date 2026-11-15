@@ -21,7 +21,7 @@ class GenerateRequest(BaseModel):
     duration_s: int = Field(60, ge=15, le=120)
     aspect_ratio: str = "9:16"
     resolution: str = "1080p"
-    video_model: str = "seedance-2.0-pro"
+    video_model: str = "seedance-2.5"
     description: str = ""
     assets: list[Asset] = []
 

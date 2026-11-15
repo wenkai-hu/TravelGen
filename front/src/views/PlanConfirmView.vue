@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch, shallowRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NButton, NInput, useMessage } from "naive-ui";
 import {
@@ -31,7 +31,7 @@ const POLL_MS = 2000;
 const pid = computed(() => route.params.pid);
 
 // ── 项目数据（轮询刷新） ──
-const project = ref(null);
+const project = shallowRef(null); // 用 shallowRef 避免深层响应式更新导致整个页面重新渲染
 const copywritingText = ref(""); // 旁白文案（可编辑，确认时原样 PUT 回去，后端重新解析）
 const planDraft = useProjectDraft(pid, 'plan');
 let draftRestored = false;
@@ -77,8 +77,18 @@ async function tick() {
       router.replace(`/project/${pid.value}/references`);
       return;
     }
-    if (!draftRestored && (p.copywriting_text || p.draft?.plan)) {
-      copywritingText.value = planDraft.restore(p.draft?.plan)?.text ?? p.copywriting_text ?? '';
+    // 只在第一次加载且用户尚未开始编辑时设置文案
+    if (!draftRestored) {
+      if (p.draft?.plan) {
+        const saved = planDraft.restore(p.draft.plan);
+        if (saved?.text !== undefined) {
+          copywritingText.value = saved.text;
+        } else if (p.copywriting_text) {
+          copywritingText.value = p.copywriting_text;
+        }
+      } else if (p.copywriting_text) {
+        copywritingText.value = p.copywriting_text;
+      }
       draftRestored = true;
     }
     if (p.status !== "planning") stopPolling();
@@ -126,8 +136,7 @@ async function tick() {
 function startPolling() {
   stopPolling();
   project.value = null;
-  draftRestored = false;
-  copywritingText.value = "";
+  // 注意：不重置 draftRestored 和 copywritingText，避免覆盖用户正在编辑的内容
   tick();
   timer = setInterval(tick, POLL_MS);
 }
@@ -307,7 +316,9 @@ function fmtDur(s) {
               <p class="card-sub">
                 视频的配音脚本，可直接改写措辞，确认后按此拆分镜
               </p>
+              <!-- 用 v-memo 强制缓存输入框，避免轮询导致重新渲染而丢失光标位置 -->
               <NInput
+                v-memo="[copywritingText]"
                 v-model:value="copywritingText"
                 type="textarea"
                 :autosize="{ minRows: 6, maxRows: 14 }"
