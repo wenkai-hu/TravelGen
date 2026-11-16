@@ -24,6 +24,8 @@ class GenerateRequest(BaseModel):
     video_model: str = "seedance-2.5"
     description: str = ""
     assets: list[Asset] = []
+    mode: str = "story"  # "story": 完整故事模式，"quick": 画面先行模式
+    has_narration: bool = True
 
 
 class ConfirmPlanRequest(BaseModel):

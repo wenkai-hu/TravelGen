@@ -25,6 +25,7 @@ import {
 import {
   addReferenceSource,
   confirmProjectReferences,
+  createQuickStoryboard,
   getProjectReferences,
   retryProject,
 } from "../api";
@@ -67,6 +68,8 @@ let notifiedNetworkError = false;
 
 const status = computed(() => snapshot.value?.status || "loading");
 const requestData = computed(() => snapshot.value?.request || {});
+const isQuickMode = computed(() => requestData.value?.mode === "quick");
+const quickGenerating = ref(false);
 
 // 后端候选 + 刚加进来还没被轮询带回的，合并成同一份列表
 const candidates = computed(() => {
@@ -114,7 +117,7 @@ const phase = computed(() => {
   }
   if (status.value === "searching_references") return "searching";
   if (status.value === "waiting_reference_confirm") return "selecting";
-  if (["analyzing_references", "planning"].includes(status.value)) {
+  if (["analyzing_references", "planning", "quick_storyboarding", "waiting_quick_storyboard"].includes(status.value)) {
     return "processing";
   }
   if (status.value === "failed") return "failed";
@@ -133,14 +136,24 @@ const activeStep = computed(() => {
   return 3;
 });
 
-const processingTitle = computed(() =>
-  status.value === "planning" ? "正在生成创作方案" : "正在理解实景参考图",
-);
-const processingHint = computed(() =>
-  status.value === "planning"
-    ? "图片中的地标、建筑、环境和不可臆造项已经注入创作上下文。"
-    : "VLM 正在逐张识别地标特征，并整理成统一的景点视觉档案。",
-);
+const processingTitle = computed(() => {
+  if (status.value === "quick_storyboarding") return "正在快速生成分镜";
+  if (status.value === "waiting_quick_storyboard") return "准备好快速生成分镜";
+  if (status.value === "planning") return "正在生成创作方案";
+  return "正在理解实景参考图";
+});
+const processingHint = computed(() => {
+  if (status.value === "waiting_quick_storyboard") {
+    return "点击下方按钮开始快速生成分镜（仅画面，无旁白）。";
+  }
+  if (status.value === "quick_storyboarding") {
+    return "VLM 正在根据参考图直接生成镜头序列。";
+  }
+  if (status.value === "planning") {
+    return "图片中的地标、建筑、环境和不可臆造项已经注入创作上下文。";
+  }
+  return "VLM 正在逐张识别地标特征，并整理成统一的景点视觉档案。";
+});
 
 function stopPolling() {
   if (timer) {
@@ -212,12 +225,21 @@ async function tick(options = {}) {
         "plan_confirmed",
         "storyboarding",
         "waiting_storyboard_confirm",
+        "waiting_quick_storyboard",
+        "quick_storyboarding",
         "generating",
         "completed",
       ].includes(data.status)
     ) {
+      // 快速模式时 waiting_quick_storyboard 状态不跳转，停留在当前页面显示按钮
+      if (data.status !== "waiting_quick_storyboard") {
+        stopPolling();
+        router.replace(`/plan/${pid.value}/storyboard`);
+        return;
+      }
+      // 快速模式 waiting_quick_storyboard 时停止轮询，但不跳转
       stopPolling();
-      router.replace(`/plan/${pid.value}/storyboard`);
+      quickGenerating.value = false;
       return;
     }
 
@@ -659,6 +681,19 @@ function restartFromWorkbench() {
   router.push("/");
 }
 
+async function handleQuickStoryboard() {
+  if (!pid.value) return;
+  quickGenerating.value = true;
+  try {
+    await createQuickStoryboard(pid.value);
+    message.success("快速生成分镜已开始");
+    schedulePolling();
+  } catch (e) {
+    message.error(e.message || "快速生成分镜失败");
+    quickGenerating.value = false;
+  }
+}
+
 const referenceDraft = useProjectDraft(pid, "references");
 let draftRestored = false;
 watch(
@@ -724,7 +759,7 @@ watch(pid, (nextPid, oldPid) => {
 
       <section v-if="phase !== 'ordering'" class="workflow fade-up">
         <div
-          v-for="(label, index) in ['选择实景', 'AI 理解', '创作方案']"
+          v-for="(label, index) in (isQuickMode ? ['选择实景', 'AI 理解', '生成分镜'] : ['选择实景', 'AI 理解', '创作方案'])"
           :key="label"
           class="workflow-step"
           :class="{
@@ -1048,13 +1083,15 @@ watch(pid, (nextPid, oldPid) => {
       </template>
 
       <section v-else-if="phase === 'processing'" class="card processing-card">
-        <div class="orbit" aria-hidden="true">
+        <div v-if="status !== 'waiting_quick_storyboard'" class="orbit" aria-hidden="true">
           <span class="orbit-core" role="img" aria-label="AI 正在思考">
             <PhGear />
           </span>
           <i v-for="n in 3" :key="n" :class="`orbit-dot dot-${n}`"></i>
         </div>
         <span class="state-badge">{{
+          status === "quick_storyboarding" ? "快速生成分镜中" :
+          status === "waiting_quick_storyboard" ? "准备就绪" :
           status === "planning" ? "视觉档案已就绪" : "VLM 分析中"
         }}</span>
         <h2>{{ processingTitle }}</h2>
@@ -1071,10 +1108,21 @@ watch(pid, (nextPid, oldPid) => {
             referrerpolicy="no-referrer"
           />
         </div>
-        <div class="bar-track">
+        <div v-if="status !== 'waiting_quick_storyboard'" class="bar-track">
           <span class="bar-fill analyzing-bar"></span>
         </div>
-        <small>完成后将自动进入创作方案确认页，也可以稍后从项目页继续。</small>
+        <NButton
+          v-if="status === 'waiting_quick_storyboard'"
+          type="primary"
+          size="large"
+          :loading="quickGenerating"
+          @click="handleQuickStoryboard"
+        >
+          <template #icon><PhSparkle :size="16" /></template>快速生成分镜
+        </NButton>
+        <small v-if="status !== 'waiting_quick_storyboard'">
+          {{ isQuickMode ? "完成后将自动进入分镜编辑页。" : "完成后将自动进入创作方案确认页，也可以稍后从项目页继续。" }}
+        </small>
       </section>
 
       <section

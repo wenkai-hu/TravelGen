@@ -118,12 +118,14 @@ def compose_project(project, segment_results: dict[str, dict], version: int, out
     folder.mkdir(parents=True, exist_ok=True)
     normalized = []
     voice = project.voice or {}
+    is_quick_mode = project.request.get("mode") == "quick"
     for index, segment in enumerate(segments, 1):
         segment_id = segment["segment_id"]
         result = segment_results.get(segment_id)
         if not result or result.get("status") != "completed":
             raise ValueError(f"{segment_id} 没有可用的当前视频结果")
-        if result.get("voice_reference_sha256") != voice.get("reference_sha256"):
+        # quick mode 下不校验 voice
+        if not is_quick_mode and result.get("voice_reference_sha256") != voice.get("reference_sha256"):
             raise ValueError(f"{segment_id} 使用的参考音色已过期，请重新生成")
         source = Path(result.get("normalized_av_path") or result.get("raw_path") or "")
         if not source.is_file():

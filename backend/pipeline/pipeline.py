@@ -17,6 +17,69 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 
 SYSTEM = "你是专业的浙江文旅内容创作助手。"
 
+STYLE_MAPPING = {
+    "大气唯美": (
+        "核心气质：宏大、开阔、有历史纵深，但情绪克制，不喊口号式升华。"
+        "叙事视角：第三人称俯瞰+时间穿越，先写景，再写史，最后落到人。"
+        "句式：长短句交错，4—6字短句定景，长句展开，段尾用短句收束。"
+        "用词：山川、长河、城垣、古道、风骨、回响、苍茫、辽阔；少用网络热词。"
+        "修辞：对偶、排比适度，比喻少而准，不堆形容词。"
+        "信息密度：每段至少1个具体地理/历史锚点，如关隘、年代、人物、路线。"
+        "避免：美不胜收、心旷神怡、令人陶醉、绝美、震撼等空泛赞美；不要通篇四字词。"
+        "示例语感：风从……来，穿过……，把……留在……。"
+    ),
+    "国风古韵": (
+        "核心气质：典雅、含蓄、有韵味，适当用四字词，但不堆砌、不伪古风。"
+        "叙事视角：可第二人称“你”带入，或拟古游记口吻。"
+        "句式：骈散结合，短句+四字短语，忌通篇四字；一句里最多一个古雅词组。"
+        "用词：烟雨、青石、黛瓦、舟楫、旧巷、故人、灯火、归途、檐下；少现代口语。"
+        "修辞：化用诗词意境但不直接抄；可用对仗、叠词、轻量用典。"
+        "信息密度：落到具体物件、地名、工艺、节令，不空写“千年岁月”。"
+        "避免：红尘、倾城、岁月静好、一眼万年等伪古风词滥用；避免生僻字。"
+        "示例语感：一条青石巷，半城烟雨色；你不必赶路，听檐下风声就好。"
+    ),
+    "青春活力": (
+        "核心气质：有活力、直接、轻快，像旅行搭子现场安利。"
+        "叙事视角：第二人称“你/一起”，多用行动指令。"
+        "句式：短句多，动词开头，多用“先…再…别错过…下一站…”；少长定语。"
+        "用词：出发、打卡、冲、逛、尝、拍、集合、路线、下一站；网络热词少量且不过时。"
+        "修辞：少比喻，多具体动作、路线、时间、感官体验。"
+        "信息密度：高，每段给玩法、拍照点、时间建议或避坑点。"
+        "避免：文言腔、宏大历史铺陈、空泛抒情；不要连续排比喊口号。"
+        "示例语感：先别急着拍，往里走五十米，那家老店刚出锅。"
+    ),
+    "文艺清新": (
+        "核心气质：细腻、有温度，像朋友聊天，有生活感但不矫情。"
+        "叙事视角：第一人称或朋友口吻，观察小细节。"
+        "句式：口语化短句，留呼吸感；少排比、少大词，允许一点停顿和留白。"
+        "用词：光、风、街角、杯子、树影、慢慢、刚刚好、下午四点；少宏大词。"
+        "修辞：通感、细节比喻，不华丽；用具体声音、气味、光线代替抒情。"
+        "信息密度：中低，但每段要有1个真实细节：小店、气味、声音、时间。"
+        "避免：治愈、绝美、心灵洗涤、诗和远方等滥用；不要强行升华。"
+        "示例语感：下午四点的光落在墙上，像有人把这座城调成了慢速。"
+    ),
+    "水墨诗意": (
+        "核心气质：留白多、像水墨画，不说满、不解释透。"
+        "叙事视角：旁观、远观、片段式，不急着交代完整故事。"
+        "句式：短句、断句、名词句；少连接词，多意象并置。"
+        "用词：山、雾、舟、墨、白、远、淡、一笔、半隐、未干；颜色克制。"
+        "修辞：以少胜多，一个画面一个意象，不堆形容词。"
+        "信息密度：低而准，只留最关键的景物/动作/方向。"
+        "避免：解释性长句、形容词堆叠、强行抒情、把画面说满。"
+        "示例语感：山在雾里。船在纸上。人从桥那边来，又淡下去。"
+    ),
+    "赛博未来": (
+        "核心气质：科技感、未来感、节奏利落，冷静酷感或轻科幻好奇。"
+        "叙事视角：第一人称体验者、系统视角或游客视角。"
+        "句式：短促、断句、数据感；可用“坐标/加载/切换/信号/路径”组织句子。"
+        "用词：坐标、光轨、界面、算法、霓虹、实时、频道、路径、夜间模式；避免伪文言。"
+        "修辞：比喻偏机械/数字/界面感，少传统抒情。"
+        "信息密度：中高，落到灯光、互动装置、夜游路线、科技体验。"
+        "避免：堆术语、口号式“元宇宙/赛博朋克”；不要只换词不换叙事。"
+        "示例语感：坐标已锁定。灯带沿城墙亮起，旧城切换夜间模式。"
+    ),
+}
+
 # 平台只回 content[k]（content[0] 是提示词），靠它反查是哪张参考图被拦
 _CONTENT_INDEX = re.compile(r"content\[(\d+)\]")
 # 内容审核／参数类拒绝：同样的输入重试必然再失败，别浪费一次重试
@@ -57,11 +120,18 @@ COPYWRITING_PROMPT = """你是一位浙江文旅宣传片资深编导。请依�
 【创作方案大纲】
 {planning}
 
-要求：
+【风格】
+{style_desc}
+
+【目标人群】
+{audience}
+
+【核心要求】
 1. 每段文案严格对应大纲的一个 section，段落顺序、起止秒数与大纲对齐（大纲每段秒数见上）
 2. 开头3秒抓人，结尾有记忆点金句；全篇情绪随大纲的引入-展开-高潮-收尾节奏起伏
-3. 必须融入真实文旅信息（可从下方知识库资料取材，禁止编造数据/典故）
-4. 风格：【{style}】；目标人群：【{audience}】；主题：【{theme}】
+3. 知识库仅供参考，不是必须用。如果觉得知识库信息太硬或不搭，可以完全不用，自己写更有感染力的内容
+   （但绝对不能编造数据/典故/历史，不确定的就不说）
+4. 句式：长短句交错，不要全是短句
 5. 补充要求：{description}
 6. 输出格式：分 N 段（N=大纲 section 数），每段标注起止秒数（如【0-15s】）。字数硬约束：每段字符数（含标点）不得超过「该段秒数×4」——大纲已逐段标出上限，超限即不合格。
    按中文自然口播约每秒3.5-4字，宁可留出画面呼吸，也不要用长句把秒数填满；句子短、停顿多，配音才不会赶
@@ -72,7 +142,7 @@ COPYWRITING_PROMPT = """你是一位浙江文旅宣传片资深编导。请依�
    **传播话题标签：**
    #话题一 #话题二 #话题三
 
-【知识库资料】
+【知识库资料（选择性参考）】
 {knowledge}
 
 【用户确认的实景视觉能力】
@@ -250,6 +320,102 @@ class PipelineRunner:
                 demo_mod.demo_storyboard(project.request, visual_profile=project.visual_profile), project.copywriting)
         return project
 
+    async def generate_quick_storyboard(self, project):
+        """模式B：画面先行，直接用参考图生成 shot prompt（无旁白）"""
+        req = project.request
+        vp = project.visual_profile or {}
+
+        # 先用 planning 大纲生成几个空的段落结构（兼容 segment_planner）
+        outline = []
+        asset_ids = vp.get("reference_asset_ids", [])
+        total_duration = req.get("duration_s", 60)
+        per_shot_duration = 10 if len(asset_ids) >= 6 else total_duration / max(1, len(asset_ids))
+
+        for idx, asset_id in enumerate(asset_ids):
+            asset = next((a for a in vp.get("view_catalog", []) if a.get("asset_id") == asset_id), {})
+            outline.append({
+                "section": f"画面{idx+1}",
+                "title": asset.get("place_name", req.get("location", "画面")),
+                "content": "展示这个画面",
+                "duration_s": int(min(15, per_shot_duration)),
+                "place_id": asset.get("place_id", "place_unknown"),
+                "visual_targets": [asset.get("summary", "实景画面")],
+                "evidence_asset_ids": [asset_id]
+            })
+
+        # 调整总时长
+        outline_total = sum(p["duration_s"] for p in outline)
+        if outline_total > total_duration:
+            for p in outline:
+                p["duration_s"] = int(p["duration_s"] * total_duration / outline_total)
+        elif outline_total < total_duration:
+            outline[0]["duration_s"] += total_duration - outline_total
+
+        project.planning = {
+            "outline": outline,
+            "plan_summary": req.get("theme", "快速生成")
+        }
+
+        # 用空文案走一遍解析，兼容现有结构
+        paragraphs = []
+        t = 0
+        for idx, p in enumerate(outline):
+            paragraphs.append({"idx": idx+1, "text": "", "duration_s": p["duration_s"]})
+            t += p["duration_s"]
+        project.copywriting = {"titles": ["快速生成"], "paragraphs": paragraphs, "hashtags": []}
+        project.script = demo_mod.parse_script(project.copywriting)
+
+        # 核心：直接用视觉信息生成 shot 提示词（不需要 copywriting）
+        shots = []
+        shot_id = 1
+        for idx, p in enumerate(outline):
+            asset_id = p["evidence_asset_ids"][0]
+            asset = next((a for a in vp.get("view_catalog", []) if a.get("asset_id") == asset_id), {})
+            # 用 asset 中的 summary 生成更具体的 shot prompt
+            asset_summary = asset.get("summary", p["title"])
+            style = req.get("style", "大气唯美")
+            if style == "青春活力":
+                shot_prompt = f"{asset_summary}，年轻人视角，动态的运镜，自然的光线，真实的色彩，旅游打卡感"
+            elif style == "国风古韵":
+                shot_prompt = f"{asset_summary}，古风构图，对称布局，柔和自然光线，传统美学，无人物或者小尺寸人物"
+            elif style == "水墨诗意":
+                shot_prompt = f"{asset_summary}，水墨风格，低饱和，留白多，安静的画面，诗意的构图，无人物"
+            else:
+                shot_prompt = f"{asset_summary}，大气构图，自然光线，真实色彩，平滑稳定的运镜"
+            shots.append({
+                "shot_id": shot_id,
+                "duration_s": p["duration_s"],
+                "narration": "",  # 无旁白
+                "camera": {"type": "地面机位", "movement": "推", "angle": "平拍"},
+                "shot_size": "全景",
+                "subject": asset.get("summary", "实景画面"),
+                "background": asset.get("summary", "环境"),
+                "place_id": p["place_id"],
+                "reference_asset_ids": [asset_id],
+                "grounding_strength": "strong",
+                "must_keep": [asset.get("must_keep_candidates", ["实景结构"])[0]],
+                "allowed_changes": [asset.get("allowed_changes", ["光线和动态元素"])[0]],
+                "prompt": shot_prompt
+            })
+            shot_id += 1
+
+        # 构建 storyboard，兼容现有结构
+        project.storyboard = {
+            "theme": req.get("theme", "快速生成"),
+            "scenes": [{
+                "scene_id": 1,
+                "location": req.get("location", "地点"),
+                "time": "白天",
+                "shot_list": shots
+            }],
+            "storyboard_version": 4,
+            "segments": []  # 后面 segment_planner 会填充
+        }
+
+        # 复用 attach_segment_plan 生成 segments
+        project.storyboard = segment_planner.attach_segment_plan(project.storyboard, project.copywriting)
+        return project
+
     async def generate_segments(self, project, segment_ids, task=None, on_progress=None):
         """按内部片段提交：新分镜通常一片段一 Shot，超长 Shot 依次续写。"""
         by_id = {segment["segment_id"]: segment
@@ -318,10 +484,14 @@ class PipelineRunner:
         if any(segment.get("continuation_index", 1) > 1 for segment in segments):
             return await self._run_continuation_jobs(
                 project, segments, task, on_progress, ratio, resolution)
+        # quick mode 下不需要 voice
+        is_quick_mode = project.request.get("mode") == "quick"
         voice_path = (getattr(project, "voice", {}) or {}).get("reference_path")
-        if not voice_path or not os.path.isfile(voice_path):
-            raise FileNotFoundError(f"项目参考音色不存在: {voice_path}")
-        voice_audio = self._audio_data_uri(voice_path)
+        voice_audio = None
+        if not is_quick_mode:
+            if not voice_path or not os.path.isfile(voice_path):
+                raise FileNotFoundError(f"项目参考音色不存在: {voice_path}")
+            voice_audio = self._audio_data_uri(voice_path)
         prepared = {}
         for segment in segments:
             prompt, images = visual_rag.compile_segment_input(project, segment)
@@ -336,7 +506,7 @@ class PipelineRunner:
             duration = int(round(segment["duration_ms"] / 1000))
             tid, err = await asyncio.to_thread(
                 ark_client.submit_safe, self.seedance, prompt, duration, resolution, ratio,
-                images=images or None, audio=audio, generate_audio=True,
+                images=images or None, audio=audio, generate_audio=not is_quick_mode,
             )
             if not tid:
                 asset_ids = visual_rag.ordered_asset_ids(
@@ -393,7 +563,7 @@ class PipelineRunner:
                     ark_client.submit_safe, self.seedance, clip["prompt"], clip["duration_s"],
                     resolution, ratio,
                     images=prepared[clip["segment_id"]][1] or None,
-                    audio=prepared[clip["segment_id"]][2], generate_audio=True,
+                    audio=prepared[clip["segment_id"]][2], generate_audio=not is_quick_mode,
                 ) for clip in retry
             ))
             for clip, (tid, err) in zip(retry, results):
@@ -416,10 +586,14 @@ class PipelineRunner:
         from . import ark_client
         import projects as P
 
+        # quick mode 下不需要 voice
+        is_quick_mode = project.request.get("mode") == "quick"
         voice_path = (getattr(project, "voice", {}) or {}).get("reference_path")
-        if not voice_path or not os.path.isfile(voice_path):
-            raise FileNotFoundError(f"项目参考音色不存在: {voice_path}")
-        voice_audio = self._audio_data_uri(voice_path)
+        voice_audio = None
+        if not is_quick_mode:
+            if not voice_path or not os.path.isfile(voice_path):
+                raise FileNotFoundError(f"项目参考音色不存在: {voice_path}")
+            voice_audio = self._audio_data_uri(voice_path)
         by_id = {item["segment_id"]: item for item in project.storyboard.get("segments", [])}
         order = {sid: index for index, sid in enumerate(by_id)}
         segments = sorted(segments, key=lambda item: order[item["segment_id"]])
@@ -454,7 +628,7 @@ class PipelineRunner:
                 tid, err = await asyncio.to_thread(
                     ark_client.submit_safe, self.seedance, prompt, duration, resolution,
                     "adaptive" if previous else ratio,
-                    images=images or None, audio=voice_audio, generate_audio=True,
+                    images=images or None, audio=voice_audio, generate_audio=not is_quick_mode,
                     video=(previous_clip.get("source_video_url") or previous_clip.get("video_url"))
                     if previous_clip else None,
                 )
@@ -567,8 +741,16 @@ class PipelineRunner:
             for i, o in enumerate(task.planning.get("outline", []))) \
             or "（未提供大纲，请按 引入-展开-高潮-收尾 自行组织 4 段）"
         grounding = visual_rag.grounding_for_prompt(getattr(task, "visual_profile", {}))
-        prompt = COPYWRITING_PROMPT.format(planning=planning, knowledge=knowledge,
-                                           visual_grounding=grounding, **req)
+
+        # 风格：在表里就用映射，不在就原样用用户输入（支持自定义风格）
+        style = req.get("style", "大气唯美")
+        style_desc = STYLE_MAPPING.get(style, style)
+
+        prompt = COPYWRITING_PROMPT.format(
+            planning=planning, knowledge=knowledge,
+            visual_grounding=grounding, style_desc=style_desc,
+            **req
+        )
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": prompt}]
         last_errors, last_cw = ["模型无响应"], None
@@ -838,10 +1020,14 @@ def _parse_cw(text):
     paragraphs = []
     # 段落止于下一段 / 分隔线 / 标题标签小节（即使小节粘在段尾同一行，如「…C位出道。**备选标题：**…」）
     para_re = re.compile(r"【(\d+)-(\d+)s】\s*(.+?)(?=\n【|\n---|备选标题|候选标题|封面标题|标题候选|传播话题标签|话题标签|\Z)", re.S)
+    # 去掉大模型可能自己加的字数提示：（15字）或 (15字)
+    char_count_re = re.compile(r"[（\(]\s*\d+\s*字\s*[）\)]")
     for m in para_re.finditer(text):
         start, end = int(m.group(1)), int(m.group(2))
+        text_part = m.group(3).strip().strip("*# ").replace("\n", "")
+        text_part = char_count_re.sub("", text_part).strip()
         paragraphs.append({"idx": len(paragraphs) + 1,
-                           "text": m.group(3).strip().strip("*# ").replace("\n", ""),
+                           "text": text_part,
                            "duration_s": end - start})
     titles = _extract_titles(text)
     # 统一清洗：剥 markdown ** / 书名号 / 首尾空白，去空去重（防「**」脏标题）

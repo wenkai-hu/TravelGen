@@ -103,15 +103,20 @@ def _invalidate_render(project: P.Project):
 
 async def _run_plan(project: P.Project):
     try:
-        project.status, project.progress, project.message = "planning", 8, "生成内容大纲"
-        project.dump()
-        await runner.generate_plan(project)
-        project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
-        project.safety = {"passed": False, "checks": [
-            {"type": "content", "result": "pass", "note": "知识库事实来源"},
-            {"type": "copyright", "result": "review", "note": "已保留搜索来源页，发布前需人工复核"},
-            {"type": "license", "result": "unknown", "note": "搜索结果不自动授予商用许可"}]}
-        project.status, project.progress, project.message = "waiting_confirm", 10, "方案待确认"
+        if project.request.get("mode") == "quick":
+            # 模式B：跳过 planning/copywriting，直接等用户调用 quick-storyboard
+            project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
+            project.status, project.progress, project.message = "waiting_quick_storyboard", 7, "已确认参考图，请点击快速生成分镜"
+        else:
+            # 模式A：完整故事模式
+            project.status, project.progress, project.message = "planning", 8, "生成内容大纲"
+            await runner.generate_plan(project)
+            project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
+            project.safety = {"passed": False, "checks": [
+                {"type": "content", "result": "pass", "note": "知识库事实来源"},
+                {"type": "copyright", "result": "review", "note": "已保留搜索来源页，发布前需人工复核"},
+                {"type": "license", "result": "unknown", "note": "搜索结果不自动授予商用许可"}]}
+            project.status, project.progress, project.message = "waiting_confirm", 10, "方案待确认"
     except Exception as e:
         project.status, project.message = "failed", f"生成方案失败｜{type(e).__name__}: {e}"
     finally:
@@ -163,6 +168,35 @@ async def _run_voice_task(project: P.Project, task: P.VoiceTask):
     finally:
         task.dump()
 
+
+async def _run_quick_storyboard(project: P.Project):
+    """模式B：直接用参考图快速生成分镜（仅画面，无旁白）"""
+    try:
+        await runner.generate_quick_storyboard(project)
+        errors = segment_planner.validate_segment_plan(
+            project.storyboard, int(project.request.get("duration_s", 0) * 1000)
+        )
+        if errors:
+            raise ValueError("Segment 规划校验失败：" + "；".join(errors[:6]))
+        # 模式B：没有旁白，voice 直接设一个默认空值（防止爆错）
+        project.voice = {
+            "status": "skipped",
+            "version": 1,
+            "reference_sha256": "",
+            "reference_path": "",
+        }
+        project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
+        # quick mode 下自动设置为 explicit_none，避免后续检查失败
+        music_status = (project.music or {}).get("status") or "explicit_none"
+        project.music = {**(project.music or {}), "status": music_status,
+                         "recommendation_status": "none", "recommendation": None,
+                         "version": (project.music or {}).get("version", 0)}
+        project.status, project.progress, project.message = "waiting_storyboard_confirm", 40, "分镜待确认（可修改 Shot）"
+        project.dump()
+    except Exception as e:
+        project.status, project.message = "failed", f"快速生成分镜失败｜{type(e).__name__}: {e}"
+    finally:
+        project.dump()
 
 async def _run_storyboard(project: P.Project, replan: bool = False):
     previous = (copy.deepcopy(project.storyboard), list(project.segment_tasks),
@@ -560,6 +594,20 @@ async def confirm_references(pid: str, req: ConfirmReferencesRequest,
     }
 
 
+# ---- 接口2.1：画面先行模式，直接生成分镜（跳过 planning/copywriting） ----
+
+@router.post("/projects/{pid}/quick-storyboard", status_code=202)
+async def create_quick_storyboard(pid: str, user: str = Depends(get_current_user)):
+    """模式B：选完参考图直接生成分镜（仅画面，没有旁白文案）"""
+    project = _owned_project(pid, user)
+    if project.request.get("mode") != "quick":
+        _err(409, "invalid_mode", "请使用「完整故事」模式或改用 storyboard 接口")
+    _state_guard(project, {"analyzing_references", "waiting_reference_confirm", "waiting_quick_storyboard"}, "快速生成分镜")
+    project.status, project.progress, project.message = "quick_storyboarding", 18, "正在快速生成分镜…"
+    project.dump()
+    asyncio.create_task(_run_quick_storyboard(project))
+    return {"project_id": pid, "status": "quick_storyboarding", "progress": 18, "message": "正在快速生成分镜…"}
+
 # ---- 接口2：修改/确认创作方案 ----
 
 @router.put("/projects/{pid}/plan")
@@ -751,9 +799,11 @@ async def generate_batch(pid: str, req: GenerateSegmentsRequest, user: str = Dep
     _state_guard(project, {"waiting_storyboard_confirm", "generating", "video_ready"}, "生成视频")
     if not req.generate_video:
         _err(400, "invalid_param", "generate_image 单独生成本版未实现（video-only）；请设 generate_video=true")
-    if (project.voice or {}).get("status") != "selected":
+    # quick mode 下 voice 可以是 skipped，music 也可以跳过
+    is_quick_mode = project.request.get("mode") == "quick"
+    if not is_quick_mode and (project.voice or {}).get("status") != "selected":
         _err(409, "voice_required", "请先选择并确认参考音色")
-    if (project.music or {}).get("status") not in {"selected", "explicit_none"}:
+    if not is_quick_mode and (project.music or {}).get("status") not in {"selected", "explicit_none"}:
         _err(409, "music_required", "请先选择 BGM，或明确选择无 BGM")
     segments = project.storyboard.get("segments", [])
     if not segments:
@@ -843,7 +893,9 @@ async def regenerate_shot(pid: str, shot_id: int, req: RegenerateShotRequest, us
     project = _owned_project(pid, user)
     _require_storyboard(project)
     _state_guard(project, {"waiting_storyboard_confirm", "generating", "video_ready", "completed"}, "重新生成")
-    if (project.voice or {}).get("status") != "selected":
+    # quick mode 下 voice 可以是 skipped
+    is_quick_mode = project.request.get("mode") == "quick"
+    if not is_quick_mode and (project.voice or {}).get("status") != "selected":
         _err(409, "voice_required", "请先选择并确认参考音色")
     shot = _find_shot(project, shot_id)
     segment = segment_planner.segment_for_shot(project.storyboard, shot_id)
@@ -1107,9 +1159,11 @@ async def create_render(pid: str, req: RenderRequest | None = None,
                if results.get(segment_id, {}).get("status") != "completed"]
     if missing:
         _err(409, "invalid_state", f"以下 Segment 尚未生成或已失效: {missing}")
-    if (project.voice or {}).get("status") != "selected":
+    # quick mode 下 voice 可以是 skipped，music 也可以跳过
+    is_quick_mode = project.request.get("mode") == "quick"
+    if not is_quick_mode and (project.voice or {}).get("status") != "selected":
         _err(409, "voice_required", "参考音色未确认")
-    if (project.music or {}).get("status") not in {"selected", "explicit_none"}:
+    if not is_quick_mode and (project.music or {}).get("status") not in {"selected", "explicit_none"}:
         _err(409, "music_required", "请先选择 BGM，或明确选择无 BGM")
     request = (req or RenderRequest()).model_dump()
     request["segment_ids"] = all_ids

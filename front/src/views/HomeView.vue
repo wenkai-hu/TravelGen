@@ -58,6 +58,8 @@ const form = reactive({
   resolution: "1080p",
   video_model: "seedance-2.5",
   description: "",
+  has_narration: true,
+  mode: "story",
 });
 const inputDraft = useInputDraft(form, message);
 
@@ -179,10 +181,14 @@ function onGridKey(e) {
   }
 }
 
-// ── 补充选项：补充说明 / 模型选择 循环切换（点右侧箭头）。
+// 计算：用户是否选快速画面
+const isQuickMode = computed(() => !form.has_narration);
+
+// ── 补充选项：补充说明 / 是否需要AI视频配音 / 模型选择 循环切换（点右侧箭头）。
 // 参考图已移到「开始锻造」之后的选图页 —— 在那里上传才能和搜到的图一起排序。 ──
 const EXTRA_PANES = [
   { key: "description", label: "补充说明（可选）", icon: PhNotePencil },
+  { key: "has_narration", label: "是否需要AI视频配音", icon: PhPuzzlePiece },
   { key: "video_model", label: "模型选择", icon: PhGear },
 ];
 const extraIndex = ref(0);
@@ -258,6 +264,8 @@ async function onSubmit() {
       resolution: form.resolution,
       description: form.description.trim(),
       video_model: form.video_model,
+      mode: form.mode,
+      has_narration: form.has_narration,
       // 参考图不在这里传：改到创建之后的选图页上传，好和搜到的图一起排序
     };
     await inputDraft.flush();
@@ -617,7 +625,7 @@ async function onSubmit() {
           <CraftSlot
             :label="extra.label"
             :icon="extra.icon"
-            :filled="extraFilled"
+            :filled="extra.key === 'has_narration' || extraFilled"
           >
             <NInput
               v-if="extra.key === 'description'"
@@ -626,6 +634,24 @@ async function onSubmit() {
               :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="想要突出的元素、风格要求等（会注入 AI 的创作提示词）"
             />
+            <template v-else-if="extra.key === 'has_narration'">
+              <div class="mini-seg">
+                <button
+                  type="button"
+                  :class="{ on: form.has_narration }"
+                  @click="form.has_narration = true; form.mode = 'story'"
+                >
+                  是
+                </button>
+                <button
+                  type="button"
+                  :class="{ on: !form.has_narration }"
+                  @click="form.has_narration = false; form.mode = 'quick'"
+                >
+                  否
+                </button>
+              </div>
+            </template>
             <template v-else-if="extra.key === 'video_model'">
               <div class="mini-seg">
                 <button

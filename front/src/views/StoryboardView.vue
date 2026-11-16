@@ -103,6 +103,7 @@ watch(
 );
 
 const req = computed(() => project.value?.request || {});
+const isQuickMode = computed(() => req.value?.mode === "quick");
 const scenes = computed(() => project.value?.storyboard?.scenes || []);
 const segments = computed(() => project.value?.storyboard?.segments || []);
 const shotPlan = computed(
@@ -113,9 +114,11 @@ const music = computed(() => project.value?.music || {});
 const voiceCandidates = computed(() => project.value?.voice_candidates || []);
 const segmentResults = computed(() => project.value?.segment_results || {});
 const finalVideo = computed(() => project.value?.final_video || {});
-const voiceReady = computed(() => voice.value.status === "selected");
+const voiceReady = computed(() =>
+  isQuickMode.value ? ["selected", "skipped"].includes(voice.value.status) : voice.value.status === "selected"
+);
 const musicReady = computed(() =>
-  ["selected", "explicit_none"].includes(music.value.status),
+  isQuickMode.value || ["selected", "explicit_none"].includes(music.value.status),
 );
 const soundReady = computed(() => voiceReady.value && musicReady.value);
 const mixChanged = computed(
@@ -157,8 +160,8 @@ const referenceById = computed(() =>
 const phase = computed(() => {
   const status = project.value?.status;
   if (!project.value || loading.value) return "loading";
-  if (["plan_confirmed", "storyboarding"].includes(status)) return "preparing";
-  if (status === "waiting_storyboard_confirm") return "editing";
+  if (["plan_confirmed", "storyboarding", "quick_storyboarding"].includes(status)) return "preparing";
+  if (["waiting_storyboard_confirm", "waiting_quick_storyboard"].includes(status)) return "editing";
   if (status === "generating") return "generating";
   if (status === "video_ready") return "video_ready";
   if (status === "composing") return "composing";
@@ -543,7 +546,7 @@ async function saveSegmentNote(segment) {
   }
 }
 async function startSegments(ids, regenerate = false) {
-  if (!soundReady.value) return message.warning("请先确认参考音色和 BGM 选择");
+  if (!isQuickMode.value && !soundReady.value) return message.warning("请先确认参考音色和 BGM 选择");
   if (!ids.length) return;
   actionBusy.value = true;
   ids.forEach((id) => {
@@ -683,7 +686,7 @@ async function replanShots() {
           </div>
         </section>
 
-        <section class="card selector-card">
+        <section v-if="!isQuickMode" class="card selector-card">
           <div class="section-head">
             <div>
               <h2>1. 选择统一参考音色</h2>
@@ -809,7 +812,7 @@ async function replanShots() {
           </div>
         </section>
 
-        <section class="card selector-card">
+        <section v-if="!isQuickMode" class="card selector-card">
           <div class="section-head">
             <div>
               <h2>2. 选择后期 BGM</h2>
@@ -916,10 +919,10 @@ async function replanShots() {
           </div>
         </section>
 
-        <div class="guide" :class="{ blocked: !soundReady }">
+        <div class="guide" :class="{ blocked: !isQuickMode && !soundReady }">
           <b>{{
-            soundReady
-              ? "声音设置已确认，可以生成镜头"
+            isQuickMode || soundReady
+              ? isQuickMode ? "快速画面模式，直接生成镜头" : "声音设置已确认，可以生成镜头"
               : "生成前还需要确认声音设置"
           }}</b
           ><span>{{
@@ -966,7 +969,7 @@ async function replanShots() {
               :loading="stateFor(segment).status === 'generating'"
               :disabled="
                 actionBusy ||
-                !soundReady ||
+                (!isQuickMode && !soundReady) ||
                 stateFor(segment).status === 'generating'
               "
               @click="
@@ -986,7 +989,7 @@ async function replanShots() {
               }}</NButton
             >
           </header>
-          <div class="narration">
+          <div v-if="!isQuickMode" class="narration">
             <b>本段旁白</b>
             <p>
               {{ segment.narration_text || "本段没有旁白，仅保留自然环境声" }}
@@ -1016,8 +1019,9 @@ async function replanShots() {
                     v-model:value="editPrompt"
                     type="textarea"
                     :autosize="{ minRows: 3, maxRows: 7 }"
-                  /><label>本 Shot 旁白</label
+                  /><label v-if="!isQuickMode">本 Shot 旁白</label
                   ><NInput
+                    v-if="!isQuickMode"
                     v-model:value="editNarration"
                     type="textarea"
                     :autosize="{ minRows: 2, maxRows: 4 }"
@@ -1039,7 +1043,7 @@ async function replanShots() {
                   </div></template
                 ><template v-else
                   ><p class="prompt">{{ shot.prompt }}</p>
-                  <p class="shot-narration">
+                  <p v-if="!isQuickMode" class="shot-narration">
                     旁白：{{ shot.narration || "无" }}
                   </p>
                   <div class="inline-actions">
@@ -1140,7 +1144,7 @@ async function replanShots() {
             <NButton
               v-if="!['video_ready', 'composing', 'completed'].includes(phase)"
               type="primary"
-              :disabled="actionBusy || !soundReady"
+              :disabled="actionBusy || (!isQuickMode && !soundReady)"
               @click="generateRemaining"
               >生成所有待完成镜头</NButton
             ><NButton

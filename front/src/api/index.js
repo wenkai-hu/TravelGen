@@ -101,6 +101,11 @@ export function createStoryboard(pid, planId, replan = false) {
   })
 }
 
+// 接口2.1：快速生成分镜（画面先行模式，跳过 planning/copywriting）
+export function createQuickStoryboard(pid) {
+  return request(`/api/projects/${pid}/quick-storyboard`, { method: 'POST' })
+}
+
 // Seedance 参考音色与后期 BGM 素材。
 export function getVoicePresets() {
   return request('/api/voice-presets')
