@@ -1,0 +1,29 @@
+# -*- coding: utf-8 -*-
+"""Pydantic 请求/响应模型。"""
+from .generation import GenerateSegmentsRequest, RegenerateSegmentRequest, RegenerateShotRequest
+from .library import DraftPatch, NamePatch, NewDraft
+from .project import Asset, ConfirmPlanRequest, ConfirmReferencesRequest, GenerateRequest
+from .render import RenderMixRequest, RenderRequest
+from .storyboard import SegmentPatch, ShotPatch, StoryboardRequest
+from .voice import MusicSelectionRequest, VoiceCandidateRequest, VoiceSelectionRequest
+
+__all__ = [
+    "Asset",
+    "ConfirmPlanRequest",
+    "ConfirmReferencesRequest",
+    "GenerateRequest",
+    "GenerateSegmentsRequest",
+    "RegenerateSegmentRequest",
+    "RegenerateShotRequest",
+    "DraftPatch",
+    "NamePatch",
+    "NewDraft",
+    "RenderMixRequest",
+    "RenderRequest",
+    "SegmentPatch",
+    "ShotPatch",
+    "StoryboardRequest",
+    "MusicSelectionRequest",
+    "VoiceCandidateRequest",
+    "VoiceSelectionRequest",
+]

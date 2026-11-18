@@ -10,13 +10,14 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, select, func, event
 from sqlalchemy.orm import Session
 
-import projects as P
-import library_router as api
-import v1_router as workflow
-from db.database import Base
-from db.library import Library
-from db.models import User, AssetRecord, ProjectRecord, TaskRecord
-from schemas import GenerateRequest, VoiceSelectionRequest
+from app.domain import project as P
+from app.api.routes import projects as project_api
+from app.api.routes import voice as voice_api
+from app.services import workflow
+from app.db import Base, Library, User
+from app.schemas import GenerateRequest, VoiceSelectionRequest
+from app.schemas.library import DraftPatch, NewDraft
+from app.schemas.voice import VoiceCandidateRequest
 
 
 class LibraryTests(unittest.TestCase):
@@ -63,7 +64,7 @@ class LibraryTests(unittest.TestCase):
         return task
 
     def test_database_restore_preserves_draft_and_read_does_not_touch_time(self):
-        asyncio.run(api.save_draft("p_test", api.DraftPatch(section="plan", data={"text": "写了一半"}), "alice"))
+        asyncio.run(project_api.save_draft("p_test", DraftPatch(section="plan", data={"text": "写了一半"}), "alice"))
         updated = self.project.updated_at
         P.PROJECTS.clear()
         restored = P.load_project("p_test")
@@ -94,11 +95,11 @@ class LibraryTests(unittest.TestCase):
 
     def test_voice_reuse_after_source_project_deleted(self):
         self.voice()
-        asyncio.run(api.delete_project("p_test", "alice"))
+        asyncio.run(project_api.delete_project("p_test", "alice"))
         other = P.Project("p_other", {}, username="alice")
         P.PROJECTS[other.project_id] = other
         other.dump()
-        asyncio.run(workflow.select_voice("p_other", VoiceSelectionRequest(voice_id="custom_voice_test"), "alice"))
+        asyncio.run(voice_api.select_voice("p_other", VoiceSelectionRequest(voice_id="custom_voice_test"), "alice"))
         self.assertEqual(other.voice["reference_sha256"], "same-voice")
         self.storage.edit_voice("alice", "custom_voice_test", delete=True)
         self.assertEqual(self.storage.voices("alice"), [])
@@ -107,7 +108,7 @@ class LibraryTests(unittest.TestCase):
     def test_delete_project_retains_videos_and_does_not_resurrect_on_import(self):
         self.video()
         original = self.project.to_dict(include_private=True)
-        asyncio.run(api.delete_project("p_test", "alice"))
+        asyncio.run(project_api.delete_project("p_test", "alice"))
         P.PROJECTS.clear()
         self.assertIsNone(P.load_project("p_test"))
         self.assertTrue(self.storage.videos("alice")[0]["project_deleted"])
@@ -137,7 +138,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(len({a["url"] for a in assets}), 2)
 
     def test_input_draft_and_resume_url(self):
-        result = asyncio.run(api.create_draft(api.NewDraft(request={"city": "杭州"}), "alice"))
+        result = asyncio.run(project_api.create_draft(NewDraft(request={"city": "杭州"}), "alice"))
         project = P.load_project(result["project_id"])
         self.assertEqual(project.status, "draft")
         self.assertEqual(workflow.project_resume_url(project), f"/?draft={project.project_id}")
@@ -167,7 +168,7 @@ class LibraryTests(unittest.TestCase):
         self.project.dump()
         request = GenerateRequest(city="杭州", location="西湖", theme="西湖漫步", scene_type="景区推荐")
         with patch.object(workflow, "_run_reference_search", new_callable=AsyncMock):
-            result = asyncio.run(api.start_draft("p_test", request, "alice"))
+            result = asyncio.run(project_api.start_draft("p_test", request, "alice"))
         self.assertEqual(result["project_id"], "p_test")
         self.assertEqual(len(self.storage.projects("alice")), 1)
         self.assertEqual(self.storage.get_project("p_test")["status"], "searching_references")
@@ -213,8 +214,8 @@ class LibraryTests(unittest.TestCase):
         self.project.dump()
 
         with patch.object(workflow, "_run_voice_task", new_callable=AsyncMock) as run:
-            result = asyncio.run(workflow.create_voice_candidate(
-                "p_test", workflow.VoiceCandidateRequest(description="活力小男孩"), "alice"))
+            result = asyncio.run(voice_api.create_voice_candidate(
+                "p_test", VoiceCandidateRequest(description="活力小男孩"), "alice"))
         self.assertTrue(result["resumed"])
         self.assertEqual(result["task_id"], voice.task_id)
         self.assertEqual(self.project.voice_tasks, [voice.task_id])

@@ -1,75 +1,142 @@
-# TravelGen 生成管线服务
+# TravelGen 后端
 
-当前主管线：输入城市/地点/主题 → 实景检索与 VLM → 文案确认 → Shot 分镜 → 动态 Segment → 选择统一参考音色与后期 BGM → Seedance 原生音视频 → 双版本成片。
+输入城市/地点/主题 → 实景检索与 VLM → 文案确认 → Shot 分镜 → 动态 Segment → 选择统一参考音色与后期 BGM → Seedance 原生音视频 → 双版本成片。
 
-详细设计：[Seedance 原生音视频管线](../docs/Seedance_Native_Audio_Pipeline.md)
+详细设计见 [Seedance 原生音视频管线](../docs/Seedance_Native_Audio_Pipeline.md)。
+
+## 目录结构（分层架构）
+
+后端按企业级 FastAPI 的分层思路组织，依赖方向自上而下：`api → services → domain / pipeline → db / core`。
+
+```text
+backend/
+├── main.py                    # 启动入口：uvicorn app.main:app
+├── requirements.txt
+├── test_http_transport.py     # 单元测试（HTTP 传输层）
+├── test_library_storage.py    # 集成测试（SQLite 内存库，不依赖 MySQL）
+├── tests/                     # 开发/实验性测试（部分需真实模型 Key）
+└── app/
+    ├── main.py                # FastAPI 应用工厂、lifespan、CORS、静态挂载
+    ├── core/                  # 配置 / 常量 / 安全（无业务依赖）
+    │   ├── config.py          #   仓库路径、资源目录、DB 连接串（单一来源）
+    │   ├── constants.py       #   业务枚举与上限
+    │   └── security.py        #   密码哈希、会话令牌
+    ├── db/                    # 数据访问层（SQLAlchemy）
+    │   ├── base.py            #   DeclarativeBase
+    │   ├── session.py         #   异步引擎 / 会话 / 建表
+    │   ├── models.py          #   ORM 模型（5 张表）
+    │   └── repository.py      #   Library：项目/任务/素材/音色的同步仓库
+    ├── schemas/               # Pydantic 请求模型（按领域拆分）
+    │   ├── project.py         #   GenerateRequest / ConfirmPlanRequest / ConfirmReferencesRequest
+    │   ├── storyboard.py      #   StoryboardRequest / ShotPatch / SegmentPatch
+    │   ├── generation.py      #   GenerateSegmentsRequest / Regenerate*
+    │   ├── voice.py           #   VoiceCandidateRequest / VoiceSelectionRequest / MusicSelectionRequest
+    │   ├── render.py          #   RenderRequest / RenderMixRequest
+    │   └── library.py         #   NamePatch / DraftPatch / NewDraft
+    ├── domain/                # 领域实体与聚合查询
+    │   └── project.py         #   Project + VoiceTask/SegmentTask/RenderTask + 加载/合并/状态重算
+    ├── services/              # 业务流程编排（后台协程）
+    │   └── workflow.py        #   _run_* 后台协程、状态守卫、_start_project 等
+    ├── api/                   # HTTP 接口层
+    │   ├── deps.py            #   鉴权依赖 get_current_user
+    │   ├── router.py          #   聚合路由（统一挂到 /api）
+    │   └── routes/            #   按领域拆分的路由
+    │       ├── auth.py        #   /api/auth/register|login
+    │       ├── projects.py    #   项目创建/列表/草稿/启动/重命名/删除/重试
+    │       ├── references.py  #   参考图候选/上传/确认
+    │       ├── storyboard.py  #   方案确认/分镜/Shot/Segment 编辑
+    │       ├── generation.py  #   批量生成/任务查询/单镜头重生成
+    │       ├── voice.py       #   音色预设/自定义候选/音色确认
+    │       ├── bgm.py         #   曲库/选曲建议/BGM 确认
+    │       ├── render.py      #   合成/混音/成片状态
+    │       ├── library.py     #   素材库：视频/音色/下载
+    │       └── kb.py          #   知识库检索
+    └── pipeline/              # 生成管线（检索、模型调用、分镜、合成）
+        ├── model_client.py    #   OpenAI 兼容调用与 provider 配置加载
+        ├── reference_search.py / visual_rag.py / vlm_client.py   # 实景检索与视觉理解
+        ├── kb.py              #   文旅知识库检索
+        ├── segment_planner.py / validate.py                      # 分镜校验与动态 Segment
+        ├── pipeline.py        #   PipelineRunner：方案/分镜/镜头生成编排
+        ├── media_catalog.py / voice_sample_pipeline.py           # 音色与 BGM
+        ├── ark_client.py / composer.py                           # Seedance 提交与 FFmpeg 合成
+        └── http_transport.py  #   curl/标准库双通道 HTTP（密钥不进进程参数）
+```
+
+## 分层职责
+
+| 层 | 目录 | 职责 |
+| --- | --- | --- |
+| 接口层 | `api/` | 解析请求、校验参数、调用服务、返回结果；保持薄，不含业务逻辑 |
+| 服务层 | `services/` | 状态机推进、后台协程、跨模块编排；`try/finally` 落盘保证重启不丢 |
+| 领域层 | `domain/` | `Project`/任务实体、加载、聚合与状态重算 |
+| 数据访问层 | `db/` | ORM 模型、引擎、`Library` 仓库 |
+| 管线层 | `pipeline/` | 模型调用、检索、分镜规划、音视频合成（可独立测试） |
+| 基础设施层 | `core/` | 配置、常量、安全 |
+
+重构前 `v1_router.py` 单文件 1200+ 行，同时承担「接口 + 业务编排 + 工具函数」三个角色；`library_router.py` 反向 `import v1_router as workflow` 调用主流程函数。现在这些职责被拆到 `api/routes/`、`services/` 与 `domain/`，路由之间不再相互 import。
 
 ## 启动
 
 ```bash
 pip install -r backend/requirements.txt
 cd backend
-python app.py
+python main.py
+# 或 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-- Swagger：http://127.0.0.1:8000/docs
-- 默认开发模式自动 reload。
-- `TRAVELGEN_MOCK=1` 可强制使用本地演示模式。
+- Swagger：<http://127.0.0.1:8000/docs>
+- `TRAVELGEN_RELOAD=1` 开启开发模式热重载。
+- `TRAVELGEN_MOCK=1` 强制本地演示模式（回放 Phase 3 成果）。
+- 启动时自动建表，并把 `experiments/results/05_pipeline/` 中归属明确的旧 JSON 导入数据库；未完成的任务会标记为「中断」以便显式重试。
 
-## 主流程接口
+## 主要接口（按领域分组）
 
-1. `POST /api/projects` 创建项目并搜索实景参考图。
-2. `POST /api/projects/{id}/references/confirm` 确认参考图，启动 VLM 与文案方案。
-3. `PUT /api/projects/{id}/plan` 确认或修改旁白文案。
-4. `POST /api/projects/{id}/storyboard` 生成 Shot，并动态组成 Segment。
-5. `GET /api/voice-presets` 获取 8 条预设参考音色；或 `POST /api/projects/{id}/voice-candidates` 生成自定义试听音色。
-6. `PUT /api/projects/{id}/voice` 确认一个统一参考音色。
-7. `GET /api/bgm` 获取按场景类型匹配的曲库；用户需要其他选曲方向时可调用 `POST /api/projects/{id}/bgm/recommendations`，KIMI 基于方案、旁白和分镜给出独立于曲库的类型及节奏建议；`PUT /api/projects/{id}/bgm` 确认 BGM 或明确选择无 BGM。
-8. `POST /api/projects/{id}/generate` 按 Segment 调用 Seedance。
-9. `GET /api/tasks/{task_id}` 轮询音色、Segment 或渲染任务。
-10. `POST /api/projects/{id}/render` 拼接原生音视频并生成最终版本。
+- 登录：`POST /api/auth/register`、`POST /api/auth/login`（Bearer token 鉴权）。
+- 项目：`POST /api/projects`、`GET /api/projects`、`GET/PATCH/DELETE /api/projects/{pid}`、`POST /api/project-drafts`、`PATCH /api/projects/{pid}/draft`、`POST /api/projects/{pid}/start`、`POST /api/projects/{pid}/retry`。
+- 参考图：`GET /api/projects/{pid}/references`、`POST /api/projects/{pid}/reference-uploads`、`POST /api/projects/{pid}/references/confirm`。
+- 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`PUT /api/projects/{pid}/segments/{segment_id}`。
+- 生成：`POST /api/projects/{pid}/generate`、`GET /api/tasks/{task_id}`、`POST /api/projects/{pid}/shots/{shot_id}/regenerate`、`POST /api/projects/{pid}/segments/{segment_id}/regenerate`。
+- 音色：`GET /api/voice-presets`、`POST /api/projects/{pid}/voice-candidates`、`PUT /api/projects/{pid}/voice`。
+- BGM：`GET /api/bgm`、`POST /api/projects/{pid}/bgm/recommendations`、`PUT /api/projects/{pid}/bgm`。
+- 合成：`POST /api/projects/{pid}/render`、`POST /api/projects/{pid}/render/mix`、`GET /api/projects/{pid}/render/status`。
+- 素材库：`GET /api/library/videos`、`GET /api/library/voices`、`PATCH/DELETE /api/library/voices/{vid}`、`GET /api/library/assets/{aid}/download`。
+- 知识库：`GET /api/kb/search`。
 
-旧 `/api/v1/*` 一键接口已下线（无鉴权、产物只落 experiments/ 文件），请统一走上述 `/api/*`。
+接口契约与字段说明见 `docs/` 下的设计文档。
 
-## Segment 规则
+## 测试
 
-- Segment 是 Seedance 最长 15 秒限制下的调用容器，不是新的内容单元。
-- 只组合时间线上连续的完整 Shot，绝不为了填满 15 秒拆分 Shot，也不补齐到 15 秒。
-- 后端使用全局动态规划，在每段 4–15 秒可行的前提下优先减少调用次数。
-- 例如 `3 + 4 + 5 + 6` 秒会组成 `12` 秒和 `6` 秒两个 Segment。
-- 修改 Shot 时长后会重新计算全部 Segment；修改画面、旁白或转场要求只使所属 Segment 失效。
+不依赖 MySQL 的测试（用 SQLite 内存库 + mock 模型调用）：
 
-## 声音与合成
+```bash
+cd backend
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_http_transport.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_library_storage.py -v
+```
 
-- 新分镜中每张参考图全片只用于一个 Shot，每个 Shot 独立生成；超过 15 秒的 Shot 使用前段视频续写。所有生成片段都注入同一条用户确认的参考音色。
-- 本段旁白、Shot 时间窗、环境声要求和固定的“禁止任何 BGM”约束通过动态 Prompt 交给 Seedance。
-- Seedance 返回的旁白、自然环境声和真实拟音均被保留；不会剥离原生音轨，也不会再回铺 TTS 母带。
-- 最终先拼接所有 Segment 的原生音视频生成 `clean.mp4`，再在完整时间线上循环、裁剪、淡入淡出并归一化所选 BGM，生成独立声轨和 `with_bgm.mp4`。成片后可试听调整视频原声与 BGM 音量，`POST /api/projects/{id}/render/mix` 只重新混音。
-- 如果用户明确选择无 BGM，只产出 clean 版本。
+- `test_http_transport.py`：HTTP 传输层（curl/标准库双通道、密钥不进进程参数）。
+- `test_library_storage.py`：项目/任务持久化、素材归档、跨用户隔离、音色复用、中断恢复、草稿启动等 13 个集成用例。
+
+`tests/` 目录下的脚本是开发期的模型评测/冒烟测试，部分需要真实 provider Key 与联网，按需运行。
 
 ## 模式与落盘
 
 | 阶段 | REAL | 无对应模型时 |
-|---|---|---|
+| --- | --- | --- |
 | 图片搜索与视觉理解 | 百度千帆 + 豆包 VLM | 搜图/VLM 缺失时停止并说明错误 |
 | 文案与分镜 | KIMI | 回放内置演示素材并按目标时长调整 |
 | 自定义音色 | Seedance 生成视频后 FFmpeg 抽取 WAV | 复制一条真实预设 WAV 作为可试听候选 |
-| Shot | Seedance：一张实景图 + 一条连续镜头 + 原生音轨；超长镜头依次续写 | 生成带静音音轨的可合成占位视频 |
+| Shot | Seedance：一张实景图 + 一条连续镜头 + 原生音轨 | 生成带静音音轨的可合成占位视频 |
 | 合成 | FFmpeg 原生音视频拼接与可选 BGM 混音 | 相同 |
 
-- 项目和任务：MySQL 的 `projects`、`tasks`；生成素材和用户音色：`assets`、`voices`。启动时自动导入 `experiments/results/05_pipeline/` 中归属明确的旧 JSON 记录。
-- 预设音色：`assets/media/voices/`
-- BGM：`assets/media/bgm/`
-- Seedance Segment：`assets/videos/{project_id}/{segment_id}/`
-- 最终成片：`assets/renders/{project_id}/v{version}/`
-
-项目/素材页面、字段说明和自动保存规则见 [项目与素材模块](../docs/Project_Library_MVP.md)。
+- 项目与任务存 MySQL 的 `projects`、`tasks`；生成素材和用户音色存 `assets`、`voices`。数据库只记 `storage_key`，文件留在 `assets/`。
+- 预设音色 `assets/media/voices/`，BGM `assets/media/bgm/`，Seedance Segment `assets/videos/{project_id}/{segment_id}/`，最终成片 `assets/renders/{project_id}/v{version}/`。
 
 模型 Key 配置：
 
 ```bash
-cp experiments/config.example.json experiments/config.json
-# 编辑 experiments/config.json：kimi / seedance / vlm / qianfan_image_search
+cp experiments/config_example.json experiments/config.json
+# 编辑 experiments/config.json：kimi / seedance / vlm / qianfan_image_search / embedding / db
 ```
 
 ## 已知边界
@@ -77,3 +144,4 @@ cp experiments/config.example.json experiments/config.json
 - “不得生成 BGM”依靠固定高优先级 Prompt，并保留原生音轨供人工试听；当前没有可靠的自动音乐分类器，`audio_qa.music_detection` 会明确返回 `not_available`。
 - 最终拼接按 Shot 顺序硬切；同一 Shot 的超长续写接缝仍需试听和目视检查。
 - 图片来源会保留并标记授权状态，正式发布前仍需人工复核。
+- 登录会话为内存表，服务重启后需重新登录（单进程部署）。

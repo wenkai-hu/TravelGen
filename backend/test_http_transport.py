@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import http_transport
+from app.pipeline import http_transport
 
 
 class ArkTransportTests(unittest.TestCase):

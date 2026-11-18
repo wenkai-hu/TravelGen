@@ -84,11 +84,17 @@ flowchart LR
 TravelGen/
 ├── front/                  # Vue 创作界面与项目、素材管理
 ├── backend/
-│   ├── app.py              # FastAPI 服务入口
-│   ├── v1_router.py        # 分阶段创作工作流接口
-│   ├── library_router.py   # 项目、素材与音色管理接口
-│   ├── db/                # 数据模型、持久化与登录认证
-│   └── pipeline/          # 检索、模型调用、镜头规划与音视频处理
+│   ├── main.py             # 启动入口（uvicorn app.main:app）
+│   ├── requirements.txt
+│   └── app/
+│       ├── main.py         # FastAPI 应用工厂、lifespan、静态挂载
+│       ├── core/           # 配置、常量、安全（密码哈希与会话）
+│       ├── db/             # SQLAlchemy 引擎、ORM 模型、数据仓库
+│       ├── schemas/        # Pydantic 请求模型（按领域拆分）
+│       ├── domain/         # Project 与任务领域实体及聚合查询
+│       ├── services/       # 业务流程编排（后台协程）
+│       ├── api/            # 接口层（鉴权依赖 + 按领域拆分的路由）
+│       └── pipeline/       # 检索、模型调用、镜头规划与音视频处理
 ├── models/knowledge_base/  # 浙江文旅知识库与参考数据
 ├── experiments/            # Prompt、评测脚本与实验结果
 ├── assets/                 # 预设音色、曲库及本地生成素材
@@ -126,7 +132,7 @@ CREATE DATABASE IF NOT EXISTS travelgen CHARACTER SET utf8mb4;
 
 ```powershell
 cd backend
-..\.venv\Scripts\python.exe app.py
+..\.venv\Scripts\python.exe main.py
 ```
 
 在另一个终端中，从项目根目录启动前端：

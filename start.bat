@@ -22,7 +22,7 @@ echo.
 rem ---------- 1) 环境体检 ----------
 where python >nul 2>nul && (echo [OK] python) || (echo [X]  找不到 python，请安装 Python 并加入 PATH & set "FAIL=1")
 where npm    >nul 2>nul && (echo [OK] npm)    || (echo [X]  找不到 npm，请安装 Node.js 并加入 PATH & set "FAIL=1")
-if exist "backend\app.py"              (echo [OK] backend\app.py) || (echo [X]  找不到 backend\app.py，请把本脚本放在项目根目录 & set "FAIL=1")
+if exist "backend\main.py"              (echo [OK] backend\main.py) || (echo [X]  找不到 backend\main.py，请把本脚本放在项目根目录 & set "FAIL=1")
 if exist "experiments\config.json"     (echo [OK] experiments\config.json) || (echo [!]  缺少 experiments\config.json：后端没有 key 起不来。可复制 config.example.json 改名后填 key)
 if exist "front\node_modules"          (echo [OK] front\node_modules) || (echo [.]  缺少 front\node_modules，正在 npm install ... & pushd front & call npm install & popd)
 if defined FAIL (echo. & echo 体检未通过，已中止。 & pause & exit /b 1)
@@ -47,7 +47,7 @@ rem ---------- 4) 启动（各自一个窗口，日志看得清）----------
 if defined CHECKONLY (echo. & echo [check 模式] 体检完成，未启动服务。 & pause & exit /b 0)
 echo.
 echo [.]  正在启动后端（8000）...
-start "TravelGen 后端 :8000" /D "%ROOT%backend" cmd /k python app.py
+start "TravelGen 后端 :8000" /D "%ROOT%backend" cmd /k python main.py
 echo [.]  正在启动前端（5173）...
 start "TravelGen 前端 :5173" /D "%ROOT%front" cmd /k npm run dev
 
