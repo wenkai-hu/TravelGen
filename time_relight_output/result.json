@@ -1,0 +1,47 @@
+{
+  "reference_image": "D:\\code\\TravelGen-main\\test\\seedance_weakness_test\\input\\红枫西湖.png",
+  "reference_vlm": {
+    "summary": "画面以秋季红叶枝叶为前景框，中部是开阔的蓝色湖面，湖对岸分布着彩叶林木，林木后方矗立着一座多层古塔，更远处是层叠的山脉，天空晴朗有白云，整体是秋日湖山塔景的风光画面。",
+    "lighting": {
+      "time_of_day": "白天，光线充足，应为晴朗的日间时段",
+      "weather": "晴朗，有少量白云",
+      "season": "秋季，植被叶片呈现橙红、金黄等秋季色彩"
+    }
+  },
+  "cases": [
+    {
+      "name": "A_baseline_day",
+      "prompt": "严格保持参考图的时间、光线与色调不变，白天自然光，真实还原，镜头缓慢前移",
+      "task_id": "cgt-20261119212510-6adkb",
+      "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/bkda6-01521291116202-tgc_998c2a731381caffff00000000000000000000712617490597120/cgt-20261119212510-6adkb.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261119%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261119T132741Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=161f61f293ae2772b1908cf768006c24dc9ce53f667ac251d17839769244d6c4&X-Tos-SignedHeaders=host",
+      "video_local": "D:\\code\\TravelGen-main\\time_relight_output\\cgt-20261119212510-6adkb_raw.mp4",
+      "video_size": 8519265,
+      "frame_local": "D:\\code\\TravelGen-main\\time_relight_output\\cgt-20261119212510-6adkb_frame.png",
+      "generated_vlm": {
+        "summary": "画面以秋季彩叶为前景框，中部是宽阔的蓝色湖面，湖对岸的秋林后方矗立着一座多层古塔，远处是层叠的山脉与飘着白云的蓝天，整体是秋日湖山塔景。",
+        "lighting": {
+          "time_of_day": "白天，光线充足，推测为上午或下午",
+          "weather": "晴朗，有少量白云",
+          "season": "秋季，树木叶片呈现红、黄等秋季色彩"
+        }
+      }
+    },
+    {
+      "name": "B_relight_dusk",
+      "prompt": "保持参考图的主体、构图与空间关系不变，把画面时间切换成黄昏：金色夕阳，暖橙色调，湖面倒映晚霞，天空渐暗，柔和剪影，缓慢运镜",
+      "task_id": "cgt-20261119212817-v1jsh",
+      "video_url": "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/2110051304/Video/hsj1v-71821291116202-tgc_15f9240ca281caffff00000000000000000000572898490597120/cgt-20261119212817-v1jsh.mp4?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Credential=AKLTYWJkZTExNjA1ZDUyNDc3YzhjNTM5OGIyNjBhNDcyOTQ%2F20261119%2Fcn-beijing%2Ftos%2Frequest&X-Tos-Date=20261119T133004Z&X-Tos-Expires=86400&X-Tos-Max-Requests=100&X-Tos-Signature=e6d6a8f41a4a2714ec7a9b57f6c402e4418836df392f7712c447c44e1a4a2b2e&X-Tos-SignedHeaders=host",
+      "video_local": "D:\\code\\TravelGen-main\\time_relight_output\\cgt-20261119212817-v1jsh_raw.mp4",
+      "video_size": 4900890,
+      "frame_local": "D:\\code\\TravelGen-main\\time_relight_output\\cgt-20261119212817-v1jsh_frame.png",
+      "generated_vlm": {
+        "summary": "画面以秋季红叶枝叶为前景框，中部是开阔的湖面，湖对岸的山林间矗立着一座多层古塔，背景是渐变色彩的黄昏天空，整体氛围静谧优美。",
+        "lighting": {
+          "time_of_day": "黄昏（日落时分）",
+          "weather": "晴朗，有少量薄云",
+          "season": "秋季"
+        }
+      }
+    }
+  ]
+}
