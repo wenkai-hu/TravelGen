@@ -115,6 +115,83 @@ def _invalidate_render(project: P.Project):
 
 # ---- 后台协程（try/finally 落盘，重启不丢） ----
 
+async def _run_plan_brief(project: P.Project):
+    """阶段①：Director 生成内容骨架（outline + 风格卡 + 镜头需求清单），待用户确认。"""
+    try:
+        project.status, project.progress, project.message = "planning_brief", 3, "生成创作方案与镜头需求"
+        project.dump()
+        await runner.generate_brief(project)
+        project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
+        project.status, project.progress, project.message = "waiting_brief_confirm", 5, "内容骨架待确认（可修改镜头需求与风格）"
+    except Exception as e:
+        project.status, project.message = "failed", f"生成创作方案失败｜{type(e).__name__}: {e}"
+    finally:
+        project.dump()
+
+
+def _core_brief(project: P.Project) -> dict:
+    """把内容骨架压缩成前端只展示的核心字段。"""
+    planning = project.planning or {}
+    return {
+        "outline": planning.get("outline", []),
+        "shots": [
+            {k: s.get(k) for k in ("shot_index", "subject", "time_of_day", "shot_size")}
+            for s in planning.get("shot_wishlist", [])
+        ],
+        "style": planning.get("visual_style_bible") or {},
+    }
+
+
+def align_brief(project: P.Project, patch) -> dict:
+    """用户修改核心字段后，应用修改并用 LLM 对齐派生字段（search_queries 等）。"""
+    planning = project.planning or {}
+    outline = list(planning.get("outline", []))
+    wishlist = list(planning.get("shot_wishlist", []))
+    style = dict(planning.get("visual_style_bible") or {})
+    # 应用大纲修改（按 index 定位）
+    if patch.outline:
+        for op in patch.outline:
+            if 0 <= op.index < len(outline):
+                if op.section:
+                    outline[op.index]["section"] = op.section
+                if op.title:
+                    outline[op.index]["title"] = op.title
+                if op.content:
+                    outline[op.index]["content"] = op.content
+                if op.duration_s:
+                    outline[op.index]["duration_s"] = op.duration_s
+
+    # 应用镜头修改（按 shot_index 定位）。只对「字段真正变化」的镜头清空 search_queries，
+    # 交给后台搜图任务重新生成 —— 不在请求里同步调 LLM，避免超时。
+    if patch.shots:
+        by_index = {s.get("shot_index"): s for s in wishlist}
+        for sp in patch.shots:
+            target = by_index.get(sp.shot_index)
+            if target is None:
+                continue
+            changed = False
+            for field in ("subject", "time_of_day", "shot_size"):
+                new_val = getattr(sp, field)
+                if new_val is not None and new_val != target.get(field):
+                    target[field] = new_val
+                    changed = True
+            if changed:
+                target["search_queries"] = []
+
+    # 应用风格卡修改
+    if patch.style:
+        if patch.style.tone:
+            style["tone"] = patch.style.tone
+        if patch.style.people:
+            style["people"] = patch.style.people
+
+    planning["outline"] = outline
+    planning["shot_wishlist"] = wishlist
+    planning["visual_style_bible"] = style
+    project.planning = planning
+    return _core_brief(project)
+
+
 async def _run_plan(project: P.Project):
     try:
         if project.request.get("mode") == "quick":
@@ -277,9 +354,7 @@ async def _run_segment_task(project: P.Project, task: P.SegmentTask, segment_ids
         task.message = f"完成 {ok}/{len(segment_ids)} 个生成片段"
         completed_ids = {
             clip["segment_id"] for clip in clips
-            if clip["status"] == "succeeded"
-            and clip.get("voice_reference_sha256") == project.voice.get("reference_sha256")
-            and clip.get("voice_version") == project.voice.get("version")
+            if clip["status"] == "succeeded" and P.voice_reference_matches(project, clip)
         }
         for segment in project.storyboard.get("segments", []):
             if segment["segment_id"] in completed_ids:
@@ -371,34 +446,77 @@ def _register_user_candidates(project: P.Project) -> None:
     ]
 
 
+async def _vlm_screen(project: P.Project, provider, candidates: list[dict]) -> list[dict]:
+    """对候选图做 VLM 质量筛选（quality.verdict），只保留 pass 的。"""
+    semaphore = asyncio.Semaphore(6)
+
+    async def screen_one(candidate):
+        async with semaphore:
+            try:
+                asset = await asyncio.to_thread(
+                    visual_rag.cache_candidate, project.project_id, candidate,
+                    project.request.get("city", ""), project.request.get("location", ""))
+                obs = await asyncio.to_thread(vlm_client.analyze_image, provider, asset["local_path"])
+                quality = (obs.get("analysis") or {}).get("quality") or {}
+                if quality.get("verdict") == "reject":
+                    return None
+                return candidate
+            except Exception:
+                return None  # 下载/分析失败也剔除，避免坏图进候选
+
+    results = await asyncio.gather(*(screen_one(c) for c in candidates))
+    return [c for c, kept in zip(candidates, results) if kept]
+
+
 async def _run_reference_search(project: P.Project):
-    """创建项目后的第一阶段：联网搜图，等待用户确认，不提前生成 Plan。"""
+    """按内容骨架的镜头需求分别搜图 → VLM 质量筛选 → 不足 6 张自动补搜一轮。"""
     try:
         provider = model_client.load_image_search_config()
-        project.status, project.progress, project.message = "searching_references", 2, "正在搜索景点实景图片"
+        vlm_provider = model_client.load_vlm_config()
+        project.status, project.progress, project.message = "searching_references", 8, "正在按镜头需求搜索实景图片"
         project.dump()
+        city = project.request.get("city", "")
+        location = project.request.get("location", "")
+        shots = (project.planning or {}).get("shot_wishlist") or []
+        # 用户改过骨架的镜头，其 search_queries 被清空，这里在后台重新生成（不阻塞请求）
+        for shot in shots:
+            if not shot.get("search_queries"):
+                shot["search_queries"] = reference_search.regenerate_shot_queries(city, location, shot)
+
         candidates = []
         if provider:
-            candidates = await asyncio.to_thread(
-                reference_search.search_images,
-                provider,
-                project.request.get("city", ""),
-                project.request.get("location", ""),
-                project.request.get("theme", ""),
-            )
+            if shots:
+                for shot in shots:
+                    batch = await asyncio.to_thread(
+                        reference_search.search_shot_images, provider, city, location, shot, 6)
+                    passed = await _vlm_screen(project, vlm_provider, batch) if vlm_provider else batch
+                    # 不足 6 张：换一批 query 补搜一轮
+                    if len(passed) < 6:
+                        shot2 = dict(shot)
+                        shot2["search_queries"] = reference_search.regenerate_shot_queries(city, location, shot)
+                        extra = await asyncio.to_thread(
+                            reference_search.search_shot_images, provider, city, location, shot2,
+                            6 - len(passed))
+                        passed += await _vlm_screen(project, vlm_provider, extra) if vlm_provider else extra
+                    candidates.extend(passed)
+            else:
+                # 兜底：无 shot_wishlist（demo/异常）退回地点级搜索
+                candidates = await asyncio.to_thread(
+                    reference_search.search_images, provider, city, location,
+                    project.request.get("theme", ""))
+
         unique, seen = [], set()
         for candidate in candidates:
             url = candidate.get("image_url")
             if url and url not in seen:
                 seen.add(url)
                 unique.append(candidate)
-        # 先落搜索结果，再补用户图（含搜图期间刚上传的）
         project.reference_candidates = unique
         _register_user_candidates(project)
         if not project.reference_candidates:
             raise RuntimeError("没有搜索到图片候选，请检查百度千帆配置或换一个更具体的景点名称")
-        project.status, project.progress = "waiting_reference_confirm", 5
-        project.message = f"找到 {len(project.reference_candidates)} 张候选图片，请确认真实景点图片"
+        project.status, project.progress = "waiting_reference_confirm", 10
+        project.message = f"已按镜头需求搜图并筛选，共 {len(project.reference_candidates)} 张候选，请确认真实景点图片"
     except Exception as e:
         project.status = "failed"
         project.message = f"搜索景点图片失败｜{type(e).__name__}: {e}"
@@ -463,7 +581,29 @@ async def _run_reference_analysis(project: P.Project, selected: list[dict]):
         project.dump()
         return
 
-    await _run_plan(project)
+    if project.request.get("mode") == "quick":
+        project.status, project.progress, project.message = "waiting_quick_storyboard", 12, "已确认参考图，请点击快速生成分镜"
+        project.dump()
+    else:
+        await _run_copywriting(project)
+
+
+async def _run_copywriting(project: P.Project):
+    """选图之后：基于已确认的视觉档案生成文案（story 模式）。"""
+    try:
+        project.status, project.progress, project.message = "copywriting", 12, "生成宣传文案"
+        project.dump()
+        await runner.generate_copywriting(project)
+        project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
+        project.safety = {"passed": False, "checks": [
+            {"type": "content", "result": "pass", "note": "知识库事实来源"},
+            {"type": "copyright", "result": "review", "note": "已保留搜索来源页，发布前需人工复核"},
+            {"type": "license", "result": "unknown", "note": "搜索结果不自动授予商用许可"}]}
+        project.status, project.progress, project.message = "waiting_confirm", 15, "方案待确认"
+    except Exception as e:
+        project.status, project.message = "failed", f"生成文案失败｜{type(e).__name__}: {e}"
+    finally:
+        project.dump()
 
 
 async def _start_project(req, user: str, project=None):
@@ -487,11 +627,11 @@ async def _start_project(req, user: str, project=None):
     project.request = request
     project.draft.pop("input", None)
     P.PROJECTS[pid] = project
-    project.status, project.progress, project.message = "searching_references", 2, "正在搜索景点实景图片"
+    project.status, project.progress, project.message = "planning_brief", 2, "正在生成创作方案与镜头需求"
     project.dump()
-    asyncio.create_task(_run_reference_search(project))
-    return {"project_id": pid, "status": "searching_references", "progress": 2,
-            "message": "正在搜索景点实景图片", "reference_candidates": []}
+    asyncio.create_task(_run_plan_brief(project))
+    return {"project_id": pid, "status": "planning_brief", "progress": 2,
+            "message": "正在生成创作方案与镜头需求"}
 
 
 async def _run_bgm_recommendations(project: P.Project, plan_version: int,
@@ -526,6 +666,10 @@ def project_resume_url(project):
         return f"/?draft={project.project_id}"
     if project.storyboard.get("scenes") or project.status in ("plan_confirmed", "storyboarding"):
         return f"/plan/{project.project_id}/storyboard"
-    if project.copywriting or project.status in ("planning", "waiting_confirm") or project.interrupted_stage == "planning":
+    if project.copywriting or project.status in ("copywriting", "waiting_confirm") or project.interrupted_stage == "planning":
         return f"/plan/{project.project_id}"
+    if project.status in ("planning_brief", "waiting_brief_confirm") or (
+        (project.planning or {}).get("shot_wishlist") and not project.reference_candidates
+    ):
+        return f"/plan/{project.project_id}/brief"
     return f"/project/{project.project_id}/references"

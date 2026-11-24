@@ -28,6 +28,8 @@ async def get_references(pid: str, user: str = Depends(get_current_user)):
         "message": project.message,
         "request": project.request,
         "candidates": project.reference_candidates,
+        # 镜头需求清单：前端按镜头分组展示候选图（每个镜头对应它的返回图 + 手动上传）
+        "shot_wishlist": (project.planning or {}).get("shot_wishlist") or [],
         "selected_assets": project.reference_assets,
         "visual_profile": project.visual_profile,
         "reference_version": project.reference_version,
@@ -44,10 +46,12 @@ async def get_references(pid: str, user: str = Depends(get_current_user)):
 async def add_reference_source(pid: str,
                                file: UploadFile | None = File(None),
                                url: str | None = Form(None),
+                               shot_index: int | None = Form(None),
                                user: str = Depends(get_current_user)):
     """加一张用户自己的参考图：上传文件，或粘贴远端链接。两者都自动入选、占额度。
 
     文件在这一步就落盘；链接留到确认时才下载（与搜到的候选走同一套流程）。
+    shot_index 表示这张图属于哪个镜头（用于按镜头分组展示）。
     搜图还在跑时也能加：只往 request['assets'] 追加，合并统一走
     _register_user_candidates，不会被搜图任务完成时的整体赋值覆盖。
     """
@@ -78,7 +82,7 @@ async def add_reference_source(pid: str,
         workflow._err(400, "invalid_param", "请提供要上传的图片文件，或一个图片链接")
 
     # 到这里之后不再 await：候选池的读改写必须原子
-    assets.append({"type": "image", "url": image_url})
+    assets.append({"type": "image", "url": image_url, "shot_index": shot_index})
     workflow._register_user_candidates(project)
     if project.status == "failed":
         project.status, project.progress = "waiting_reference_confirm", 5
@@ -102,20 +106,39 @@ async def confirm_references(pid: str, req: ConfirmReferencesRequest,
     project = workflow._owned_project(pid, user)
     workflow._state_guard(project, {"waiting_reference_confirm"}, "确认参考图")
     by_id = {candidate.get("candidate_id"): candidate for candidate in project.reference_candidates}
-    ids = list(dict.fromkeys(req.reference_ids))
-    unknown = [reference_id for reference_id in ids if reference_id not in by_id]
-    if unknown:
-        workflow._err(400, "invalid_param", f"参考图不存在: {unknown}")
-    selected = [by_id[reference_id] for reference_id in ids]
-    # 记在 request 上，分镜阶段（pipeline._storyboard）读它决定用哪一套绑定口径
-    project.request["auto_order"] = bool(req.auto_order)
-    project.status, project.progress, project.message = "analyzing_references", 7, "正在理解实景参考图"
+
+    shot_bindings = {}
+    if req.shot_references:
+        # 新方式：按镜头勾图，展平为候选列表，并记录 shot_index 绑定
+        ids = []
+        for sr in req.shot_references:
+            for rid in sr.reference_ids:
+                if rid not in by_id:
+                    workflow._err(400, "invalid_param", f"参考图不存在: {rid}")
+                if rid not in ids:
+                    ids.append(rid)
+                    shot_bindings[rid] = sr.shot_index
+        auto_order = False
+    else:
+        ids = list(dict.fromkeys(req.reference_ids or []))
+        if not ids:
+            workflow._err(400, "invalid_param", "请选择参考图")
+        unknown = [rid for rid in ids if rid not in by_id]
+        if unknown:
+            workflow._err(400, "invalid_param", f"参考图不存在: {unknown}")
+        auto_order = bool(req.auto_order)
+
+    selected = [by_id[rid] for rid in ids]
+    # 记在 request 上：auto_order 决定分镜绑定口径，shot_bindings 记录镜头勾选对应关系
+    project.request["auto_order"] = auto_order
+    project.request["shot_bindings"] = shot_bindings
+    project.status, project.progress, project.message = "analyzing_references", 10, "正在理解实景参考图"
     project.dump()
     asyncio.create_task(workflow._run_reference_analysis(project, selected))
     return {
         "project_id": pid,
         "status": "analyzing_references",
-        "progress": 7,
+        "progress": 10,
         "selected_reference_ids": ids,
-        "auto_order": bool(req.auto_order),
+        "auto_order": auto_order,
     }

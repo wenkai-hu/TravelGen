@@ -1,5 +1,6 @@
 """Run: .venv/Scripts/python -m unittest discover -s backend -p test_library_storage.py -v"""
 import asyncio
+import hashlib
 import json
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.domain import project as P
 from app.api.routes import projects as project_api
 from app.api.routes import voice as voice_api
+from app.pipeline import visual_rag
 from app.services import workflow
 from app.db import Base, Library, User
 from app.schemas import GenerateRequest, VoiceSelectionRequest
@@ -104,6 +106,67 @@ class LibraryTests(unittest.TestCase):
         self.storage.edit_voice("alice", "custom_voice_test", delete=True)
         self.assertEqual(self.storage.voices("alice"), [])
         self.assertTrue(Path(other.voice["reference_path"]).is_file())
+
+    def test_reselect_same_voice_keeps_version_and_generated_results(self):
+        task = self.voice()
+        self.project.voice_tasks.append(task.task_id)
+        payload = VoiceSelectionRequest(candidate_task_id=task.task_id)
+        asyncio.run(voice_api.select_voice("p_test", payload, "alice"))
+        selected = dict(self.project.voice)
+        asyncio.run(voice_api.select_voice("p_test", payload, "alice"))
+        self.assertEqual(self.project.voice["version"], selected["version"])
+        self.assertEqual(self.project.voice["reference_sha256"], selected["reference_sha256"])
+
+        other = P.VoiceTask("voice_other", self.project.project_id, {})
+        other.status = "completed"
+        other.result = {"status": "candidate_ready", "voice_id": "custom_other",
+                        "reference_path": str(self.root / "other.wav"),
+                        "reference_sha256": "other-voice"}
+        other.dump()
+        asyncio.run(voice_api.select_voice(
+            "p_test", VoiceSelectionRequest(candidate_task_id=other.task_id), "alice"))
+        self.assertEqual(self.project.voice["version"], selected["version"] + 1)
+
+    def test_stale_shot_is_restored_only_when_content_and_voice_still_match(self):
+        narration = "秋天的西湖。"
+        self.project.storyboard = {
+            "storyboard_version": 4,
+            "scenes": [{"scene_id": "scene_1", "shot_list": [{
+                "shot_id": 1, "prompt": "清晨的湖面", "narration": narration,
+                "duration_s": 5, "reference_asset_ids": []}]}],
+            "segments": [{
+                "segment_id": "seg_1", "shot_ids": [1], "duration_ms": 5000,
+                "narration_text": narration, "status": "stale",
+                "reference_asset_ids": []}],
+        }
+        segment = self.project.storyboard["segments"][0]
+        prompt, _ = visual_rag.compile_segment_prompt(self.project, segment)
+        task = P.SegmentTask("st_merge", self.project.project_id, "single", {})
+        task.status = "completed"
+        task.segments = [{
+            "segment_id": "seg_1", "shot_ids": [1], "status": "completed",
+            "prompt_hash": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+            "narration_hash": hashlib.sha256(narration.encode("utf-8")).hexdigest(),
+            "voice_reference_sha256": "same-voice", "voice_version": 1,
+            "reference_asset_ids": [], "video_url": "/assets/videos/seg_1.mp4",
+        }]
+        task.dump()
+        self.project.segment_tasks.append(task.task_id)
+        # 重新确认同一音色把版本号从 1 抬到 8，但成片内容与音色都没变
+        self.project.voice = {"status": "selected", "version": 8,
+                              "reference_sha256": "same-voice"}
+        self.assertEqual(P.merge_segment_results(self.project)["seg_1"]["status"], "completed")
+
+        self.project.voice["reference_sha256"] = "another-voice"
+        self.assertEqual(P.merge_segment_results(self.project)["seg_1"]["status"], "stale")
+
+        self.project.voice["reference_sha256"] = "same-voice"
+        self.assertEqual(P.merge_segment_results(self.project)["seg_1"]["status"], "completed")
+
+        # 编辑 Shot 的接口会把 Segment 标回 stale，再交给指纹复核
+        self.project.storyboard["scenes"][0]["shot_list"][0]["prompt"] = "夜晚的湖面"
+        self.project.storyboard["segments"][0]["status"] = "stale"
+        self.assertEqual(P.merge_segment_results(self.project)["seg_1"]["status"], "stale")
 
     def test_delete_project_retains_videos_and_does_not_resurrect_on_import(self):
         self.video()

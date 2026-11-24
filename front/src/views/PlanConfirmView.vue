@@ -294,19 +294,15 @@ function fmtDur(s) {
                 <span>{{ visualReferences.length }} 张</span>
               </div>
               <div class="reference-grid">
-                <a
+                <div
                   v-for="reference in visualReferences"
                   :key="reference.asset_id"
-                  :href="reference.source_page_url || reference.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  :title="`${reference.name || '实景参考'} · 查看来源`"
+                  class="reference-item"
                 >
                   <img :src="reference.url" :alt="reference.name || '实景参考'" />
                   <i><PhCheck :size="11" weight="bold" /></i>
-                </a>
+                </div>
               </div>
-              <p class="rights-tip">图片用于视觉校准；正式发布前仍需复核来源授权。</p>
             </section>
 
             <section class="card cw fade-up-2">
@@ -685,7 +681,7 @@ function fmtDur(s) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 7px;
 }
-.reference-grid a {
+.reference-grid .reference-item {
   aspect-ratio: 4 / 3;
   position: relative;
   overflow: hidden;
@@ -698,9 +694,7 @@ function fmtDur(s) {
   height: 100%;
   display: block;
   object-fit: cover;
-  transition: transform 0.2s ease;
 }
-.reference-grid a:hover img { transform: scale(1.05); }
 .reference-grid i {
   width: 18px;
   height: 18px;
@@ -714,11 +708,6 @@ function fmtDur(s) {
   background: var(--color-primary);
   font-size: 10px;
   font-style: normal;
-}
-.rights-tip {
-  margin: 9px 0 0;
-  color: var(--color-ink-sub);
-  font-size: 10.5px;
 }
 .cw-note {
   font-size: 11px;

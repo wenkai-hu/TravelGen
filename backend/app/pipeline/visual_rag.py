@@ -20,6 +20,21 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 MAX_REFERENCES_PER_SHOT = 3
 MAX_REFERENCES_PER_SEGMENT = 9
 
+# 续写片段在正常 Prompt 前追加的固定指令；生成与“结果是否过期”校验共用，
+# 保证 prompt_hash 可比对。
+CONTINUATION_PREFIX = (
+    "向后延长视频1，只生成紧接其结尾的后续画面。保持同一地点、机位、"
+    "景别和运动方向，镜头不断开，不重复视频1已有画面和旁白。\n\n"
+)
+
+# 参考图只负责“地点与主体身份”，下面这些内容允许模型自由创作，
+# 否则成片很容易变成“照片轻微动起来”。
+CREATIVE_LATITUDE = (
+    "机位与景别、运镜、人物动作与走位、天气与光线变化、"
+    "烟雾/水汽/落叶/飞鸟等环境细节、前景遮挡"
+)
+MAX_MUST_KEEP_PER_SHOT = 8
+
 
 def place_id(city: str, location: str) -> str:
     raw = f"{(city or '').strip()}|{(location or '').strip()}"
@@ -37,6 +52,7 @@ def candidate_from_user_asset(asset: dict, city: str, location: str) -> dict:
         "title": "用户提供的参考图",
         "source_page_url": "",
         "provider": "user",
+        "shot_index": asset.get("shot_index"),
     }
 
 
@@ -228,7 +244,15 @@ def grounding_for_prompt(profile: dict, include_catalog: bool = False) -> str:
     )
     compact = {field: profile.get(field) for field in fields}
     if include_catalog:
-        compact["view_catalog"] = profile.get("view_catalog", [])
+        # 只给“认地点/认主体”所需的字段；把每张图的全部可见元素灌进去会让模型把
+        # 分镜写成照片复刻。完整 view_catalog 仍留在 profile 里供服务端绑定使用。
+        catalog_fields = ("asset_id", "summary", "spatial_layout", "viewpoint",
+                          "must_keep_candidates", "suitable_shots",
+                          "unsupported_or_risky_shots")
+        compact["view_catalog"] = [
+            {field: entry.get(field) for field in catalog_fields}
+            for entry in profile.get("view_catalog", [])
+        ]
     return json.dumps(compact, ensure_ascii=False, indent=2)
 
 
@@ -272,16 +296,48 @@ def _best_unused(shot: dict, profile: dict, catalog: list[dict], used_ids: set) 
     return best_id
 
 
+def _apply_visual_anchors(shot: dict, entry: dict) -> None:
+    """把 VLM 档案落成镜头约束：只锚定地标，不把动作/构图写死。"""
+    score = _catalog_score(shot, entry) if entry else 0
+    shot["grounding_strength"] = (
+        "strong" if score >= 3 else "medium" if score >= 1 else "weak")
+    shot["must_keep"] = _unique(
+        _strings(entry.get("must_keep_candidates")) or _strings(shot.get("must_keep")),
+        MAX_MUST_KEEP_PER_SHOT)
+    shot["allowed_changes"] = _unique(
+        _strings(entry.get("allowed_changes")) + _strings(shot.get("allowed_changes"))
+        + [CREATIVE_LATITUDE], 10)
+    shot["unsupported_or_risky_shots"] = _unique(
+        _strings(entry.get("unsupported_or_risky_shots")), 10)
+
+
 def bind_storyboard_references(storyboard: dict, profile: dict,
                                auto_order: bool = False) -> dict:
     """为每个 Shot 绑定唯一实景图；参考图全片只使用一次。
 
-    auto_order=True 表示用户没排顺序、交给模型自己配：模型在分镜里挑好的照单全收，
-    它漏掉的按内容相关性补，而不是按位置顺序补。
+    auto_order=False（用户按镜头选图）时，严格按 shot 遍历顺序绑定第 i 张参考图
+    （忽略模型在分镜里乱写的 reference_asset_ids），保证「镜头顺序 = 选图顺序」，
+    不会出现参考图和提示词对不上。
+    auto_order=True（交给模型自己配）时，按内容相关性挑图。
     """
-    valid_ids = set(profile.get("reference_asset_ids", []))
+    valid_ids = list(profile.get("reference_asset_ids", []))
     catalog = [entry for entry in profile.get("view_catalog", []) if entry.get("asset_id") in valid_ids]
-    catalog_ids = {entry["asset_id"] for entry in catalog}  # VLM 分析失败的图不在目录里
+    shots = [shot for scene in storyboard.get("scenes", []) for shot in scene.get("shot_list", [])]
+    catalog_by_id = {entry["asset_id"]: entry for entry in catalog}
+
+    if not auto_order:
+        # 用户按镜头排定顺序：第 i 个 Shot 绑定第 i 张图
+        if len(shots) > len(valid_ids):
+            raise ValueError(f"参考图不足：{len(shots)} 个 Shot 只有 {len(valid_ids)} 张图")
+        for i, shot in enumerate(shots):
+            aid = valid_ids[i]
+            shot["place_id"] = profile.get("place_id")
+            shot["reference_asset_ids"] = [aid]
+            entry = catalog_by_id.get(aid, {})
+            _apply_visual_anchors(shot, entry)
+        return storyboard
+
+    # auto_order=True：按内容相关性挑图（模型分镜里挑好的照单全收，漏掉的按相关性补）
     used_ids = set()
     for scene in storyboard.get("scenes", []):
         scene.setdefault("place_id", profile.get("place_id"))
@@ -292,39 +348,15 @@ def bind_storyboard_references(storyboard: dict, profile: dict,
             selected = requested[0] if isinstance(requested, list) and requested and requested[0] in valid_ids else None
             if selected in used_ids:
                 raise ValueError(f"参考图 {selected} 被多个 Shot 重复使用")
-            if selected is None and auto_order:
-                selected = _best_unused(shot, profile, catalog, used_ids)
             if selected is None:
-                # 按用户排定的顺序取目录里第一张还没被用掉的图。这里不打分：
-                # 一旦按语义相关性挑，用户排好的第 N 张就会跑到别的镜头去，排序就白排了。
-                # （原来还要求分数 > 0，分数不达标就报"参考图不足"，是个假失败。）
-                selected = next(
-                    (aid for aid in profile.get("reference_asset_ids", [])
-                     if aid not in used_ids and aid in catalog_ids), None)
+                selected = _best_unused(shot, profile, catalog, used_ids)
             if selected is None:
                 raise ValueError("可用参考图不足：每个 Shot 必须独占一张图，请减少 Shot 数量")
             used_ids.add(selected)
-            selected = [selected]
             shot["place_id"] = profile.get("place_id")
-            shot["reference_asset_ids"] = selected
-            shot["reference_roles"] = [
-                {"asset_id": aid, "role": "identity_and_composition" if i == 0 else "detail"}
-                for i, aid in enumerate(selected)
-            ]
-            selected_entries = [entry for entry in catalog if entry.get("asset_id") in selected]
-            best_score = max((_catalog_score(shot, entry) for entry in selected_entries), default=0)
-            shot["grounding_strength"] = (
-                "strong" if best_score >= 3 else "medium" if best_score >= 1
-                else "weak" if selected else "none")
-            selected_must_keep = [text for entry in selected_entries
-                                  for text in entry.get("must_keep_candidates", [])]
-            selected_allowed = [text for entry in selected_entries
-                                for text in entry.get("allowed_changes", [])]
-            selected_risks = [text for entry in selected_entries
-                              for text in entry.get("unsupported_or_risky_shots", [])]
-            shot["must_keep"] = _unique(selected_must_keep or _strings(shot.get("must_keep")), 12)
-            shot["allowed_changes"] = _unique(selected_allowed or _strings(shot.get("allowed_changes")), 10)
-            shot["unsupported_or_risky_shots"] = _unique(selected_risks, 10)
+            shot["reference_asset_ids"] = [selected]
+            entry = catalog_by_id.get(selected, {})
+            _apply_visual_anchors(shot, entry)
     return storyboard
 
 
@@ -373,27 +405,31 @@ def compile_shot_input(project, shot: dict) -> tuple[str, list[str]]:
         return shot["prompt"], []
 
     refs = "、".join(f"图片{i}" for i in range(1, len(images) + 1))
-    must_keep = "；".join(_strings(shot.get("must_keep"))) or "参考图中的真实主体和空间结构"
-    allowed = "；".join(_strings(shot.get("allowed_changes"))) or "自然光线和少量动态元素"
+    must_keep = "；".join(_strings(shot.get("must_keep"))) or "真实地点可辨识的主体特征"
+    allowed = "；".join(_strings(shot.get("allowed_changes"))) or CREATIVE_LATITUDE
     unsupported = "；".join(_strings(shot.get("unsupported_or_risky_shots")))
     suffix = (
-        f"\n\n【实景参考约束】{refs}均为用户确认的该景点实景。"
-        f"必须保持：{must_keep}。允许改变：{allowed}。"
-        "不得凭空增加新的标志性建筑，不得改变主要道路、建筑、山水的相对位置。"
+        f"\n\n【实景参考约束】{refs}用于确认该景点的地点与主体身份，不是构图模板。"
+        f"地点锚点（保持可辨识即可）：{must_keep}。可以自由设计：{allowed}。"
+        "如果参考图与镜头描述冲突，以镜头描述为准；参考图只负责地点、氛围与地标辨识度。"
+        "可以加入符合场景的普通人物与环境元素；不要虚构与本地点不符的标志性建筑，"
+        "不要改变主要道路、建筑、山水的相对方位。"
     )
     if unsupported:
-        suffix += f"参考图不支持的内容：{unsupported}；不要生成这些视角或结构。"
+        suffix += f"参考图无法可靠支持的视角或结构：{unsupported}；不要生成这些内容。"
     return shot["prompt"].rstrip() + suffix, images
 
 
-def compile_segment_input(project, segment: dict) -> tuple[str, list[str]]:
-    """把统一音色参考、段内新旁白、多 Shot 与图片绑定编译为一次 Seedance 输入。"""
+def compile_segment_prompt(project, segment: dict) -> tuple[str, list[str]]:
+    """编译 Segment 的 Seedance Prompt，返回 (prompt, 按序参考图 asset_id)。
+
+    只做文本编译、不读取图片内容，所以也能在读取项目时用来比对生成结果是否过期。
+    """
     shots = segment_shots(project, segment)
     if not shots:
         raise ValueError(f"{segment.get('segment_id')} 没有可编译的 Shot")
     if getattr(project, "storyboard", {}).get("storyboard_version", 0) >= 4 and len(shots) != 1:
         raise ValueError("新分镜的一次生成请求只能包含一个 Shot")
-    assets = _assets_by_id(project)
     ordered_ids = ordered_asset_ids(project, shots)
     if len(ordered_ids) > MAX_REFERENCES_PER_SEGMENT:
         raise ValueError(
@@ -401,7 +437,6 @@ def compile_segment_input(project, segment: dict) -> tuple[str, list[str]]:
         )
     continuation = (getattr(project, "storyboard", {}).get("storyboard_version", 0) >= 4
                     and segment.get("continuation_index", 1) > 1)
-    images = [] if continuation else [_local_data_uri(assets[asset_id]["local_path"]) for asset_id in ordered_ids]
     label = {asset_id: ("视频1" if continuation else f"图片{index}")
              for index, asset_id in enumerate(ordered_ids, 1)}
     duration_s = int(segment.get("duration_ms", 0)) / 1000
@@ -444,13 +479,25 @@ def compile_segment_input(project, segment: dict) -> tuple[str, list[str]]:
         "【实景参考】",
     ])
     if continuation:
-        lines.append("沿用视频1中已建立的真实地点、构图和镜头运动，继续同一条镜头。")
+        lines.append("沿用视频1中已建立的真实地点、主体和镜头运动方向，继续同一条镜头。")
     else:
         for asset_id in ordered_ids:
             used_by = [str(shot["shot_id"]) for shot in shots
                        if asset_id in shot.get("reference_asset_ids", [])]
-            lines.append(f"{label[asset_id]}：作为 Shot {'/'.join(used_by)} 的真实地点依据。")
-    lines.extend(["", "【画面与声音时间线】"])
+            lines.append(f"{label[asset_id]}：确认 Shot {'/'.join(used_by)} 的地点与主体身份；"
+                         "不是构图模板，不必复刻原图视角。")
+    lines.extend([
+        "",
+        "【创作边界】",
+        "参考图负责地点与主体身份，画面细节可以重新设计；不要拍成“照片轻微动起来”。",
+        "如果参考图与当前镜头描述冲突（例如文案要拍吃面，而图里是香炉），以镜头描述和旁白为准，"
+        "参考图只负责地点、氛围与地标辨识度。",
+        "可以自由设计：机位与景别、运镜、人物动作与走位、天气与光线变化、"
+        "烟雾/水汽/落叶/飞鸟等环境细节、前景遮挡。",
+        "不要虚构与本地点不符的标志性建筑，不要改变主要道路、建筑、山水的相对方位。",
+        "",
+        "【画面与声音时间线】",
+    ])
     for order, shot in enumerate(shots, 1):
         if getattr(project, "storyboard", {}).get("storyboard_version", 0) >= 4:
             local_start = 0
@@ -460,29 +507,42 @@ def compile_segment_input(project, segment: dict) -> tuple[str, list[str]]:
             local_end = int(shot.get("segment_local_end_ms", 0)) / 1000
         refs = "、".join(label[asset_id] for asset_id in shot.get("reference_asset_ids", [])
                         if asset_id in label) or "本 Shot 无单独参考图"
-        must_keep = "；".join(_strings(shot.get("must_keep"))) or "真实地点的主体结构和空间关系"
-        allowed = "；".join(_strings(shot.get("allowed_changes"))) or "自然光线和少量动态元素"
+        must_keep = "；".join(_strings(shot.get("must_keep"))) or "真实地点可辨识的主体特征"
+        allowed = "；".join(_strings(shot.get("allowed_changes"))) or CREATIVE_LATITUDE
         shot_narration = (narration if len(shots) == 1 else str(shot.get("narration", "")).strip()) \
             or "本镜头无新增旁白，延续自然环境声"
         lines.append(
             f"Shot {order}（{local_start:g}–{local_end:g}秒，使用{refs}）："
             f"{shot.get('prompt', '')}。旁白安排：{shot_narration}。"
             "环境声只生成与该画面直接对应的自然声音，不得生成音乐。"
-            f"必须保持：{must_keep}。允许改变：{allowed}。"
+            f"地点锚点（保持可辨识即可，不必复刻构图）：{must_keep}。可以自由设计：{allowed}。"
         )
     if getattr(project, "storyboard", {}).get("storyboard_version", 0) >= 4:
-        lines.append("本片段是一条连续镜头，保持同一机位和稳定景别，不要突然切镜、跳变远近或重新取景。"
-                     "不得增加参考图中不存在的标志性建筑，不得改变主要道路、建筑、山水的相对位置。")
+        lines.append("本片段是一条连续镜头：可以在同一场景内运镜、改变景别，"
+                     "让人物动作、烟雾/水汽、光线和天气随时间自然变化；"
+                     "不要跳切到无关场景或瞬移机位。")
     else:
         lines.append(
-            f"段内统一要求：{segment.get('transition_note') or '保持地点、光线和色调连贯，镜头自然转场'}。"
-            "不得增加参考图中不存在的标志性建筑，不得改变主要道路、建筑、山水的相对位置。"
-        )
+            f"段内统一要求：{segment.get('transition_note') or '保持地点、光线和色调连贯，镜头自然转场'}。")
     lines.append(
-        "画面中可以出现游客或当地居民，但任何人物都不得对口型说话；旁白始终来自画外。"
+        "可以加入游客、香客、飞鸟等符合场景的普通元素；但不要虚构与本地点不符的标志性建筑，"
+        "不要改变主要道路、建筑、山水的相对方位。")
+    lines.append(
+        "画面中可以出现游客或当地居民，人物可以走动、入画出画，但任何人物都不得对口型说话；旁白始终来自画外。"
         "不要生成字幕、文字、标题、标志或水印。"
     )
-    return "\n".join(lines), images
+    return "\n".join(lines), ordered_ids
+
+
+def compile_segment_input(project, segment: dict) -> tuple[str, list[str]]:
+    """把统一音色参考、段内新旁白、多 Shot 与图片绑定编译为一次 Seedance 输入。"""
+    prompt, ordered_ids = compile_segment_prompt(project, segment)
+    continuation = (getattr(project, "storyboard", {}).get("storyboard_version", 0) >= 4
+                    and segment.get("continuation_index", 1) > 1)
+    if continuation:
+        return prompt, []
+    assets = _assets_by_id(project)
+    return prompt, [_local_data_uri(assets[asset_id]["local_path"]) for asset_id in ordered_ids]
 
 
 def public_visual_assets(project, kb_assets: dict | None = None) -> dict:

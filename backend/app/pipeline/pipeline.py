@@ -16,6 +16,9 @@ from ..core.config import REPO
 
 from .prompts import (
     SYSTEM,
+    DIRECTOR_SYSTEM,
+    WRITER_SYSTEM,
+    STORYBOARDER_SYSTEM,
     STYLE_MAPPING,
     PLANNER_PROMPT,
     COPYWRITING_PROMPT,
@@ -48,7 +51,12 @@ def _explain_submit_error(err, images, asset_ids):
     if not 1 <= index <= len(images):
         return err
     name = asset_ids[index - 1] if index - 1 < len(asset_ids) else "未知"
-    return f"{err}\n→ 被拦截的是第 {index} 张参考图（{name}）：请更换这张图后重新生成"
+    if "PrivacyInformation" in str(err):
+        hint = ("这张图可能包含可识别的真人，被平台隐私安全审核拦截；"
+                "请换一张不含正脸真人（或人物很小/只看背影）的图后重新生成")
+    else:
+        hint = "请更换这张图后重新生成"
+    return f"{err}\n→ 被拦截的是第 {index} 张参考图（{name}）：{hint}"
 
 
 def order_rule(auto_order: bool) -> str:
@@ -122,6 +130,22 @@ class PipelineRunner:
             project.copywriting, project.script = await self._copywriting(project)
         else:
             project.planning, project.copywriting, project.script = demo_mod.demo_plan(project.request)
+        return project
+
+    async def generate_brief(self, project):
+        """内容骨架阶段：只生成 planning（outline + visual_style_bible + shot_wishlist）。"""
+        if self.kimi:
+            project.planning = await self._planning(project)
+        else:
+            project.planning, _, _ = demo_mod.demo_plan(project.request)
+        return project
+
+    async def generate_copywriting(self, project):
+        """选图之后：基于已确认的视觉档案生成文案（copywriting + script）。"""
+        if self.kimi:
+            project.copywriting, project.script = await self._copywriting(project)
+        else:
+            _, project.copywriting, project.script = demo_mod.demo_plan(project.request)
         return project
 
     async def generate_storyboard(self, project):
@@ -426,8 +450,7 @@ class PipelineRunner:
             if not images and not previous:
                 raise ValueError(f"{sid} 没有参考图")
             if previous:
-                prompt = ("向后延长视频1，只生成紧接其结尾的后续画面。保持同一地点、机位、"
-                          "景别和运动方向，镜头不断开，不重复视频1已有画面和旁白。\n\n" + prompt)
+                prompt = visual_rag.CONTINUATION_PREFIX + prompt
             duration = int(round(segment["duration_ms"] / 1000))
             clip = {
                 "segment_id": sid, "shot_ids": list(segment["shot_ids"]),
@@ -534,17 +557,22 @@ class PipelineRunner:
     # ---- 文本阶段（kimi-k2.6, temperature=1） ----
 
     async def _planning(self, task):
-        grounding = visual_rag.grounding_for_prompt(getattr(task, "visual_profile", {}),
-                                                     include_catalog=True)
-        prompt = PLANNER_PROMPT.format(visual_grounding=grounding, **task.request)
+        duration = task.request["duration_s"]
+        # 镜头数上限与 validate.max_useful_references 保持一致，
+        # 避免 Director 生成了 N 个镜头、分镜阶段又被 shot_count_range 压缩成更少。
+        min_shots = max(1, -(-duration // 15))
+        max_shots = max(min_shots, v.max_useful_references(duration))
+        prompt = PLANNER_PROMPT.format(min_shots=min_shots, max_shots=max_shots, **task.request)
         chain = SCENE_STRUCTURES.get(task.request.get("scene_type"))
         if chain:
             prompt += f"\n内容结构建议（按场景模板组织 3-5 段）：{' → '.join(chain)}"
-        data, err = await self._ask_json([{"role": "system", "content": SYSTEM},
+        data, err = await self._ask_json([{"role": "system", "content": DIRECTOR_SYSTEM},
                                           {"role": "user", "content": prompt}])
         if data is None or not data.get("outline"):
             raise RuntimeError(f"Planner 输出无效: {err}")
-        return {"outline": data["outline"], "plan_summary": task.request["theme"]}
+        return {"outline": data["outline"], "plan_summary": task.request["theme"],
+                "visual_style_bible": data.get("visual_style_bible") or {},
+                "shot_wishlist": data.get("shot_wishlist") or []}
 
     async def _copywriting(self, task):
         req = task.request
@@ -561,13 +589,15 @@ class PipelineRunner:
         # 风格：在表里就用映射，不在就原样用用户输入（支持自定义风格）
         style = req.get("style", "大气唯美")
         style_desc = STYLE_MAPPING.get(style, style)
+        style_bible = json.dumps(task.planning.get("visual_style_bible") or {}, ensure_ascii=False)
 
         prompt = COPYWRITING_PROMPT.format(
             planning=planning, knowledge=knowledge,
             visual_grounding=grounding, style_desc=style_desc,
+            style_bible=style_bible,
             **req
         )
-        messages = [{"role": "system", "content": SYSTEM},
+        messages = [{"role": "system", "content": WRITER_SYSTEM},
                     {"role": "user", "content": prompt}]
         last_errors, last_cw = ["模型无响应"], None
         for _ in range(2):
@@ -578,7 +608,8 @@ class PipelineRunner:
             if not cw["paragraphs"]:
                 last_errors = ["Copywriting 输出格式无法解析"]
             else:
-                last_errors = narration_length_errors(cw["paragraphs"])
+                last_errors = (narration_length_errors(cw["paragraphs"])
+                               + narration_style_errors(cw["paragraphs"]))
                 if not last_errors:
                     return cw, parse_script(cw)
                 last_cw = cw
@@ -586,8 +617,8 @@ class PipelineRunner:
                                    {"role": "user", "content": RETRY_NOTE.format(errors="；".join(last_errors[:4]))}]
         if last_cw is None:
             raise RuntimeError(f"Copywriting 调用失败: {'；'.join(last_errors[:2])}")
-        # 重试仍超字：文案可用，只是 Seedance 原生配音会念偏快，先出片再人工压字
-        print(f"[copywriting] 旁白超字数上限，配音会偏快：{'；'.join(last_errors[:4])}")
+        # 重试后仍有超字/风格问题：文案可用，先出片再人工润色
+        print(f"[copywriting] 旁白仍有格式或风格问题，建议人工润色：{'；'.join(last_errors[:4])}")
         return last_cw, parse_script(last_cw)
 
     async def _storyboard(self, task):
@@ -599,12 +630,14 @@ class PipelineRunner:
                                                      include_catalog=True)
         planning = json.dumps(task.planning, ensure_ascii=False, indent=2)
         auto_order = bool(task.request.get("auto_order"))
+        style_bible = json.dumps(task.planning.get("visual_style_bible") or {}, ensure_ascii=False)
         prompt = STORYBOARD_PROMPT.format(planning=planning, script=cw_text,
                                           visual_grounding=grounding,
+                                          style_bible=style_bible,
                                           duration_s=task.request["duration_s"],
                                           min_shots=min_shots, max_shots=max_shots,
                                           order_rule=order_rule(auto_order))
-        messages = [{"role": "system", "content": SYSTEM},
+        messages = [{"role": "system", "content": STORYBOARDER_SYSTEM},
                     {"role": "user", "content": prompt}]
         last_errors = ["模型无响应"]
         for attempt in range(2):
@@ -619,6 +652,7 @@ class PipelineRunner:
                         data = visual_rag.bind_storyboard_references(
                             data, profile, auto_order=auto_order)
                         segment_planner.attach_segment_plan(data, task.copywriting)
+                    data["visual_style_bible"] = task.planning.get("visual_style_bible") or {}
                     return data, []
                 except ValueError as exc:
                     ok, errors = False, [str(exc)]
@@ -827,6 +861,35 @@ def narration_length_errors(paragraphs: list[dict]) -> list[str]:
         length = len(re.sub(r"\s", "", p.get("text", "")))
         if limit and length > limit:
             errors.append(f"第{p.get('idx')}段（{p.get('duration_s')}s）{length}字，超过上限{limit}字")
+    return errors
+
+
+# 旁白不是分镜/动作脚本：这些词一旦出现就说明写跑偏了。
+_NARRATION_BANNED = (
+    "镜头", "画面", "特写", "近景", "中景", "远景", "全景", "机位", "运镜",
+    "出片率", "拉满", "绝绝子", "yyds", "封神", "暴击", "炸裂",
+)
+# 连续出现这些动作词，基本就是把画面里人物在做什么逐条念出来。
+_NARRATION_ACTION_WORDS = (
+    "蹲下", "蹲在", "举起", "举起相机", "抛起", "背起", "拿起", "走进", "转身",
+    "抬头", "低头", "伸手", "自拍", "举相机", "穿进", "迈步",
+)
+
+
+def narration_style_errors(paragraphs: list[dict]) -> list[str]:
+    """拦截“动作流水账 / 镜头说明 / 运营腔”的旁白。"""
+    errors = []
+    for p in paragraphs:
+        text = str(p.get("text", "")).strip()
+        if not text:
+            continue
+        banned = [word for word in _NARRATION_BANNED if word in text]
+        if banned:
+            errors.append(f"第{p.get('idx')}段出现分镜/运营腔词：{'、'.join(banned[:5])}")
+        actions = [word for word in _NARRATION_ACTION_WORDS if word in text]
+        if len(actions) >= 3:
+            errors.append(f"第{p.get('idx')}段像动作流水账（{'、'.join(actions[:5])}），"
+                          "旁白不要逐条复述人物动作")
     return errors
 
 

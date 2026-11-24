@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -435,11 +436,67 @@ def list_projects(username=None) -> list[Project]:
     return projects
 
 
+def voice_reference_matches(project: Project, result: dict) -> bool:
+    """结果是否仍使用当前参考音色。
+
+    实时音色用 sha256 标识；重复确认同一个音色只应更新展示信息，不应作废已生成镜头。
+    因此两边都有哈希时以音频内容为准，仅在旧数据缺哈希时退回版本号比较。
+    """
+    current = project.voice or {}
+    current_hash = current.get("reference_sha256")
+    result_hash = result.get("voice_reference_sha256")
+    if current_hash and result_hash:
+        return result_hash == current_hash
+    return result.get("voice_version") == current.get("version")
+
+
+def _result_matches_current_content(project: Project, segment: dict,
+                                    result: dict) -> bool | None:
+    """用生成时落盘的输入指纹判断完成结果是否仍对应当前 Shot。
+
+    返回 None 表示旧任务没有指纹（或无法编译），此时沿用显式 stale 标记，不擅自恢复。
+    """
+    expected = result.get("prompt_hash")
+    if not expected:
+        return None
+    try:
+        from ..pipeline import visual_rag
+        prompt, _ = visual_rag.compile_segment_prompt(project, segment)
+        if (project.storyboard.get("storyboard_version", 0) >= 4
+                and segment.get("continuation_index", 1) > 1):
+            prompt = visual_rag.CONTINUATION_PREFIX + prompt
+        if hashlib.sha256(prompt.encode("utf-8")).hexdigest() != expected:
+            return False
+        if result.get("narration_hash"):
+            narration = str(segment.get("narration_text", "")).strip()
+            if not narration:
+                narration = "".join(str(shot.get("narration", "")).strip()
+                                    for shot in visual_rag.segment_shots(project, segment))
+            if hashlib.sha256(narration.encode("utf-8")).hexdigest() != result["narration_hash"]:
+                return False
+        current_refs = list(segment.get("reference_asset_ids") or [])
+        if not current_refs:
+            current_refs = [asset_id for shot in visual_rag.segment_shots(project, segment)
+                            for asset_id in shot.get("reference_asset_ids", [])]
+        current_refs = list(dict.fromkeys(current_refs))
+        if (result.get("reference_asset_ids") is not None
+                and list(result["reference_asset_ids"]) != current_refs):
+            return False
+    except Exception:
+        return None
+    return True
+
+
 def merge_segment_results(project: Project) -> dict[str, dict]:
-    """按 segment_id 合并最新终态任务；stale Segment 不作为当前可渲染结果。"""
+    """按 segment_id 合并最新终态任务；失效 Segment 不作为当前可渲染结果。
+
+    失败/被编辑的完成结果不应冒充当前镜头。但音色版本号会在“重新确认同一音色”时
+    无意义地递增，所以失效判定优先比对参考音频哈希；显式 stale 也会再用生成时
+    记录的 Prompt/旁白/参考图指纹复核，避免让仍有效的成片显示成“需重新生成”。
+    """
     merged: dict[str, dict] = {}
-    stale = {segment.get("segment_id") for segment in project.storyboard.get("segments", [])
-             if segment.get("status") == "stale"}
+    segments = {segment.get("segment_id"): segment
+                for segment in project.storyboard.get("segments", [])}
     for task_id in project.segment_tasks:
         task = load_segment_task(task_id)
         if task is None:
@@ -452,16 +509,17 @@ def merge_segment_results(project: Project) -> dict[str, dict]:
                     "task_id": task.task_id,
                     "status": item["status"],
                 }
-    for segment_id in stale:
-        if segment_id in merged:
-            merged[segment_id] = {**merged[segment_id], "status": "stale"}
-    current_voice_hash = (project.voice or {}).get("reference_sha256")
-    current_voice_version = (project.voice or {}).get("version")
     for segment_id, result in list(merged.items()):
-        if result.get("status") == "completed" and (
-            result.get("voice_reference_sha256") != current_voice_hash
-            or result.get("voice_version") != current_voice_version
-        ):
+        if result.get("status") != "completed":
+            continue
+        segment = segments.get(segment_id)
+        invalid = not voice_reference_matches(project, result)
+        if not invalid and segment is not None and segment.get("status") == "stale":
+            current = _result_matches_current_content(project, segment, result)
+            if current is True:
+                segment["status"] = "ready"  # 旧版本号/误标留下的 stale，就地恢复
+            invalid = current is not True
+        if invalid:
             merged[segment_id] = {**result, "status": "stale"}
     return merged
 

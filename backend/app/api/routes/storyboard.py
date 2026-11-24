@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import os
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from ...domain import project as P
-from ...pipeline import segment_planner, visual_rag
+from ...pipeline import model_client, segment_planner, visual_rag, vlm_client
 from ...pipeline import validate as v
 from ...pipeline.demo import parse_script
 from ...pipeline.pipeline import _parse_cw
@@ -24,7 +25,7 @@ async def create_quick_storyboard(pid: str, user: str = Depends(get_current_user
     """模式B：选完参考图直接生成分镜（仅画面，没有旁白文案）"""
     project = workflow._owned_project(pid, user)
     if project.request.get("mode") != "quick":
-        workflow._err(409, "invalid_mode", "请使用「完整故事」模式或改用 storyboard 接口")
+        workflow._err(409, "invalid_mode", "当前项目不是「仅视频」模式，请改用 storyboard 接口")
     workflow._state_guard(project, {"analyzing_references", "waiting_reference_confirm", "waiting_quick_storyboard"}, "快速生成分镜")
     project.status, project.progress, project.message = "quick_storyboarding", 18, "正在快速生成分镜…"
     project.dump()
@@ -67,6 +68,25 @@ async def confirm_plan(pid: str, req: ConfirmPlanRequest, user: str = Depends(ge
     project.dump()
     return {"project_id": pid, "status": "plan_confirmed",
             "plan_id": project.plan_id, "progress": 15}
+
+
+@router.post("/projects/{pid}/plan/reopen")
+async def reopen_plan(pid: str, user: str = Depends(get_current_user)):
+    """从分镜/音色阶段返回方案确认：只回退状态，不改内容；重新确认时才作废下游。
+
+    返回后用户可以在方案页改文案；若再次确认方案，confirm_plan 会清空旧分镜、
+    镜头任务与成片（需要重新生成），这一步不会在本接口里提前发生。
+    """
+    project = workflow._owned_project(pid, user)
+    if P.active_segment_ids(project) or project.render.get("status") == "rendering":
+        workflow._err(409, "project_busy", "视频正在生成或合成，请完成后再返回修改方案")
+    workflow._state_guard(project, {"waiting_storyboard_confirm", "video_ready", "completed"},
+                          "返回修改方案")
+    project.status, project.progress, project.message = (
+        "waiting_confirm", 15, "已返回方案确认，可修改文案后重新确认")
+    project.dump()
+    return {"project_id": pid, "status": project.status, "progress": project.progress,
+            "message": project.message}
 
 
 @router.post("/projects/{pid}/storyboard", status_code=202)
@@ -139,12 +159,6 @@ async def update_shot(pid: str, shot_id: int, patch: ShotPatch, user: str = Depe
         candidate_shot = next(item for item in segment_planner.flatten_shots(candidate)
                               if item.get("shot_id") == shot_id)
         candidate_shot.update(norm)
-        if "reference_asset_ids" in norm:
-            candidate_shot["reference_roles"] = [
-                {"asset_id": aid, "role": "identity_and_composition" if i == 0 else "detail"}
-                for i, aid in enumerate(norm["reference_asset_ids"])
-            ]
-            candidate_shot["grounding_strength"] = "strong" if norm["reference_asset_ids"] else "none"
         total_duration = sum(int(item.get("duration_s", 0))
                              for item in segment_planner.flatten_shots(candidate))
         if not 15 <= total_duration <= 120:
@@ -164,12 +178,6 @@ async def update_shot(pid: str, shot_id: int, patch: ShotPatch, user: str = Depe
         segment = segment_planner.segment_for_shot(project.storyboard, shot_id)
     else:
         shot.update(norm)
-        if "reference_asset_ids" in norm:
-            shot["reference_roles"] = [
-                {"asset_id": aid, "role": "identity_and_composition" if i == 0 else "detail"}
-                for i, aid in enumerate(norm["reference_asset_ids"])
-            ]
-            shot["grounding_strength"] = "strong" if norm["reference_asset_ids"] else "none"
         for affected_id in shot_segment_ids:
             affected = segment_planner.refresh_segment(project.storyboard, affected_id)
             affected["status"] = "stale"
@@ -182,6 +190,91 @@ async def update_shot(pid: str, shot_id: int, patch: ShotPatch, user: str = Depe
     return {"project_id": pid, "shot_id": shot_id, "status": "updated", "shot": shot,
             "invalidated_segment_id": segment.get("segment_id") if segment else None,
             "invalidated_segment_ids": invalidated_ids}
+
+
+@router.post("/projects/{pid}/shots/{shot_id}/reference-upload")
+async def replace_shot_reference(pid: str, shot_id: int,
+                                 file: UploadFile | None = File(None),
+                                 user: str = Depends(get_current_user)):
+    """给单个 Shot 换一张参考图（上传新图并做 VLM 分析）。
+
+    平台的内容安全会拦截含真人的参考图（PrivacyInformation）。这个入口让用户不必
+    推翻整个项目重来：换图后只作废该 Shot 所在 Segment，重新生成即可。
+    """
+    project = workflow._owned_project(pid, user)
+    workflow._require_storyboard(project)
+    workflow._state_guard(project, {"waiting_storyboard_confirm", "generating",
+                                    "video_ready", "completed"}, "更换参考图")
+    shot = workflow._find_shot(project, shot_id)
+    segment = segment_planner.segment_for_shot(project.storyboard, shot_id)
+    if segment is None:
+        workflow._err(409, "invalid_state", "该 Shot 不属于动态 Segment，请重新生成分镜")
+    shot_segment_ids = shot.get("segment_ids") or [segment["segment_id"]]
+    workflow._guard_segments_available(project, shot_segment_ids)
+    if file is None or not file.filename:
+        workflow._err(400, "invalid_param", "请选择要上传的参考图")
+    data = await file.read(visual_rag.MAX_IMAGE_BYTES + 1)
+    if not data:
+        workflow._err(400, "invalid_param", "上传的图片是空的")
+    if len(data) > visual_rag.MAX_IMAGE_BYTES:
+        workflow._err(413, "file_too_large",
+                      f"图片不能超过 {visual_rag.MAX_IMAGE_BYTES // (1024 * 1024)}MB")
+    request = project.request or {}
+    try:
+        asset = await asyncio.to_thread(
+            visual_rag.store_upload, pid, data,
+            request.get("city", ""), request.get("location", ""),
+            os.path.basename(file.filename))
+    except Exception as exc:
+        workflow._err(400, "invalid_image", f"{type(exc).__name__}: {exc}")
+
+    asset_id = asset["asset_id"]
+    used_elsewhere = {aid for item in segment_planner.flatten_shots(project.storyboard)
+                      if item.get("shot_id") != shot_id
+                      for aid in item.get("reference_asset_ids", [])}
+    if asset_id in used_elsewhere:
+        workflow._err(400, "invalid_param", "这张参考图已被其他 Shot 使用；每张图全片只能使用一次")
+
+    existing = next((item for item in project.reference_assets
+                     if item.get("asset_id") == asset_id), None)
+    asset = existing or asset
+    if asset.get("analysis_status") != "completed":
+        provider = model_client.load_vlm_config()
+        if provider is None:
+            workflow._err(503, "vlm_unavailable", "视觉模型未配置，暂时无法分析新参考图")
+        try:
+            observation = await asyncio.to_thread(
+                vlm_client.analyze_image, provider, asset["local_path"])
+        except Exception as exc:
+            workflow._err(502, "vlm_failed", f"参考图分析失败：{type(exc).__name__}: {exc}")
+        if not observation or not observation.get("analysis"):
+            workflow._err(502, "vlm_failed", "参考图分析没有返回有效结果，请换一张图重试")
+        asset["observation"] = observation
+        asset["analysis_status"] = "completed"
+    if existing is None:
+        project.reference_assets.append(asset)
+
+    project.reference_version += 1
+    project.visual_profile = visual_rag.build_visual_profile(
+        request.get("city", ""), request.get("location", ""), project.reference_assets)
+    entry = next((item for item in project.visual_profile.get("view_catalog", [])
+                  if item.get("asset_id") == asset_id), {})
+    visual_rag._apply_visual_anchors(shot, entry)
+    shot["reference_asset_ids"] = [asset_id]
+    for sid in shot_segment_ids:
+        affected = segment_planner.refresh_segment(project.storyboard, sid)
+        affected["status"] = "stale"
+    project.visual_assets = visual_rag.public_visual_assets(project)
+    workflow._invalidate_render(project)
+    project.status, project.progress = "waiting_storyboard_confirm", 40
+    project.message = f"Shot {shot_id} 的参考图已更换，请重新生成该镜头"
+    project.dump()
+    return {
+        "project_id": pid, "shot_id": shot_id, "status": "updated",
+        "asset": {"asset_id": asset_id, "url": asset.get("cached_url"),
+                  "name": asset.get("title") or "实景参考"},
+        "invalidated_segment_ids": list(shot_segment_ids),
+    }
 
 
 @router.put("/projects/{pid}/segments/{segment_id}")

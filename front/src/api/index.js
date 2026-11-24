@@ -62,12 +62,24 @@ export function getProjectReferences(pid) {
   return request(`/api/projects/${pid}/references`)
 }
 
-// 接口1.3：添加一张用户自己的参考图 —— 传文件，或给一个远端链接。
-// 两者都自动入选；搜图还在跑时也能加（后端统一合并，不会被搜图结果覆盖）。
-export function addReferenceSource(pid, { file, url } = {}) {
+// 内容骨架：看核心字段（outline/shots/style），改完由后端自动对齐其余字段
+export function getPlanBrief(pid) {
+  return request(`/api/projects/${pid}/plan/brief`)
+}
+
+export function updatePlanBrief(pid, payload) {
+  return request(`/api/projects/${pid}/plan/brief`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+// 接口1.3：添加一张用户自己的参考图 —— 传文件，或给一个远端链接，可指定属于哪个镜头。
+export function addReferenceSource(pid, { file, url, shotIndex } = {}) {
   const body = new FormData()
   if (file) body.append('file', file)
   if (url) body.append('url', url)
+  if (shotIndex != null) body.append('shot_index', String(shotIndex))
   return request(`/api/projects/${pid}/reference-uploads`, {
     method: 'POST',
     body,
@@ -76,12 +88,11 @@ export function addReferenceSource(pid, { file, url } = {}) {
   })
 }
 
-// 接口1.2：用户确认真实景点参考图，后端随后下载并调用 VLM
-export function confirmProjectReferences(pid, referenceIds, autoOrder = false) {
+// 接口1.2：用户确认参考图（按镜头勾选），后端随后下载并调用 VLM
+export function confirmProjectReferences(pid, shotReferences) {
   return request(`/api/projects/${pid}/references/confirm`, {
     method: 'POST',
-    // autoOrder 时 referenceIds 只表达「用这几张」，先后由模型在分镜阶段自己配
-    body: JSON.stringify({ reference_ids: referenceIds, auto_order: autoOrder }),
+    body: JSON.stringify({ shot_references: shotReferences, auto_order: false }),
   })
 }
 
@@ -93,6 +104,11 @@ export function confirmPlan(pid, copywriting) {
   })
 }
 
+// 从分镜/音色阶段退回方案确认（只回退状态，重新确认方案后才会重做镜头）
+export function reopenPlan(pid) {
+  return request(`/api/projects/${pid}/plan/reopen`, { method: 'POST' })
+}
+
 // 接口3：生成分镜（POST /api/projects/{pid}/storyboard，202），plan_id 防并发覆盖
 export function createStoryboard(pid, planId, replan = false) {
   return request(`/api/projects/${pid}/storyboard`, {
@@ -101,7 +117,7 @@ export function createStoryboard(pid, planId, replan = false) {
   })
 }
 
-// 接口2.1：快速生成分镜（画面先行模式，跳过 planning/copywriting）
+// 接口2.1：快速生成分镜（仅视频模式，跳过旁白文案与配音）
 export function createQuickStoryboard(pid) {
   return request(`/api/projects/${pid}/quick-storyboard`, { method: 'POST' })
 }
@@ -119,6 +135,20 @@ export function createVoiceCandidate(pid, description) {
   return request(`/api/projects/${pid}/voice-candidates`, {
     method: 'POST',
     body: JSON.stringify({ description }),
+  })
+}
+
+// 上传用户自己的参考音色（mp3 / wav / m4a…），后端转码后直接进入「我的音色库」。
+export function uploadVoice(pid, { file, name, description } = {}) {
+  const body = new FormData()
+  if (file) body.append('file', file)
+  if (name) body.append('name', name)
+  if (description) body.append('description', description)
+  return request(`/api/projects/${pid}/voice-uploads`, {
+    method: 'POST',
+    body,
+    // 转码 + 归档比 JSON 调用慢，20s 默认超时不够用
+    signal: AbortSignal.timeout(120000),
   })
 }
 
@@ -152,6 +182,17 @@ export function updateShot(pid, shotId, patch) {
   return request(`/api/projects/${pid}/shots/${shotId}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
+  })
+}
+
+// 给单个镜头换参考图：上传新图，后端落盘并做 VLM 分析（图片含真人被平台拦截时使用）
+export function uploadShotReference(pid, shotId, file) {
+  const body = new FormData()
+  body.append('file', file)
+  return request(`/api/projects/${pid}/shots/${shotId}/reference-upload`, {
+    method: 'POST',
+    body,
+    signal: AbortSignal.timeout(180000),
   })
 }
 

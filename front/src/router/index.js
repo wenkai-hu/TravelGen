@@ -1,6 +1,7 @@
 // 路由表：工作台 → 实景选图/VLM → 方案确认 → 分镜编辑 → 后续成片页
 import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
+import BriefConfirmView from '../views/BriefConfirmView.vue'
 import ReferenceSelectView from '../views/ReferenceSelectView.vue'
 import PlanConfirmView from '../views/PlanConfirmView.vue'
 import StoryboardView from '../views/StoryboardView.vue'
@@ -24,6 +25,7 @@ const router = createRouter({
     { path: '/projects', name: 'projects', component: ProjectsView },
     { path: '/library', name: 'library', component: LibraryView },
     { path: '/project/:pid/references', name: 'reference-select', component: ReferenceSelectView },
+    { path: '/plan/:pid/brief', name: 'brief-confirm', component: BriefConfirmView },
     { path: '/plan/:pid', name: 'plan-confirm', component: PlanConfirmView },
     { path: '/plan/:pid/storyboard', name: 'storyboard', component: StoryboardView },
     // 兜底：未匹配路径回工作台

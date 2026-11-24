@@ -94,9 +94,9 @@ python main.py
 - 登录：`POST /api/auth/register`、`POST /api/auth/login`（Bearer token 鉴权）。
 - 项目：`POST /api/projects`、`GET /api/projects`、`GET/PATCH/DELETE /api/projects/{pid}`、`POST /api/project-drafts`、`PATCH /api/projects/{pid}/draft`、`POST /api/projects/{pid}/start`、`POST /api/projects/{pid}/retry`。
 - 参考图：`GET /api/projects/{pid}/references`、`POST /api/projects/{pid}/reference-uploads`、`POST /api/projects/{pid}/references/confirm`。
-- 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`PUT /api/projects/{pid}/segments/{segment_id}`。
+- 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/plan/reopen`（返回方案确认）、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`POST /api/projects/{pid}/shots/{shot_id}/reference-upload`（单镜头换参考图）、`PUT /api/projects/{pid}/segments/{segment_id}`。
 - 生成：`POST /api/projects/{pid}/generate`、`GET /api/tasks/{task_id}`、`POST /api/projects/{pid}/shots/{shot_id}/regenerate`、`POST /api/projects/{pid}/segments/{segment_id}/regenerate`。
-- 音色：`GET /api/voice-presets`、`POST /api/projects/{pid}/voice-candidates`、`PUT /api/projects/{pid}/voice`。
+- 音色：`GET /api/voice-presets`、`POST /api/projects/{pid}/voice-candidates`、`POST /api/projects/{pid}/voice-uploads`（上传自己的音色）、`PUT /api/projects/{pid}/voice`。
 - BGM：`GET /api/bgm`、`POST /api/projects/{pid}/bgm/recommendations`、`PUT /api/projects/{pid}/bgm`。
 - 合成：`POST /api/projects/{pid}/render`、`POST /api/projects/{pid}/render/mix`、`GET /api/projects/{pid}/render/status`。
 - 素材库：`GET /api/library/videos`、`GET /api/library/voices`、`PATCH/DELETE /api/library/voices/{vid}`、`GET /api/library/assets/{aid}/download`。
@@ -112,10 +112,12 @@ python main.py
 cd backend
 ..\.venv\Scripts\python.exe -m unittest discover -s . -p test_http_transport.py -v
 ..\.venv\Scripts\python.exe -m unittest discover -s . -p test_library_storage.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_voice_upload.py -v
 ```
 
 - `test_http_transport.py`：HTTP 传输层（curl/标准库双通道、密钥不进进程参数）。
 - `test_library_storage.py`：项目/任务持久化、素材归档、跨用户隔离、音色复用、中断恢复、草稿启动等 13 个集成用例。
+- `test_voice_upload.py`：上传自己的音色（转码、入库、截断、静音/格式/时长校验、跨用户隔离）。
 
 `tests/` 目录下的脚本是开发期的模型评测/冒烟测试，部分需要真实 provider Key 与联网，按需运行。
 
@@ -126,11 +128,12 @@ cd backend
 | 图片搜索与视觉理解 | 百度千帆 + 豆包 VLM | 搜图/VLM 缺失时停止并说明错误 |
 | 文案与分镜 | KIMI | 回放内置演示素材并按目标时长调整 |
 | 自定义音色 | Seedance 生成视频后 FFmpeg 抽取 WAV | 复制一条真实预设 WAV 作为可试听候选 |
+| 上传自己的音色 | FFmpeg 统一转成 32kHz 双声道 WAV（最长 15s） | 相同（不需要模型） |
 | Shot | Seedance：一张实景图 + 一条连续镜头 + 原生音轨 | 生成带静音音轨的可合成占位视频 |
 | 合成 | FFmpeg 原生音视频拼接与可选 BGM 混音 | 相同 |
 
 - 项目与任务存 MySQL 的 `projects`、`tasks`；生成素材和用户音色存 `assets`、`voices`。数据库只记 `storage_key`，文件留在 `assets/`。
-- 预设音色 `assets/media/voices/`，BGM `assets/media/bgm/`，Seedance Segment `assets/videos/{project_id}/{segment_id}/`，最终成片 `assets/renders/{project_id}/v{version}/`。
+- 预设音色 `assets/media/voices/`，用户上传音色 `assets/media/voices/custom/uploads/{project_id}/{task_id}/`，BGM `assets/media/bgm/`，Seedance Segment `assets/videos/{project_id}/{segment_id}/`，最终成片 `assets/renders/{project_id}/v{version}/`。
 
 模型 Key 配置：
 

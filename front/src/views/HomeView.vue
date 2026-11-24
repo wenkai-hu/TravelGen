@@ -58,7 +58,6 @@ const form = reactive({
   resolution: "1080p",
   video_model: "seedance-2.5",
   description: "",
-  has_narration: true,
   mode: "story",
 });
 const inputDraft = useInputDraft(form, message);
@@ -181,20 +180,20 @@ function onGridKey(e) {
   }
 }
 
-// 计算：用户是否选快速画面
-const isQuickMode = computed(() => !form.has_narration);
+// 计算：用户是否选「仅视频」（跳过旁白文案与配音）
+const isQuickMode = computed(() => form.mode === "quick");
 
-// ── 补充选项：补充说明 / 是否需要AI视频配音 / 模型选择 循环切换（点右侧箭头）。
+// ── 补充选项：补充说明 / 创作模式（要不要配音） / 模型选择 循环切换（点右侧箭头）。
 // 参考图已移到「开始锻造」之后的选图页 —— 在那里上传才能和搜到的图一起排序。 ──
 const EXTRA_PANES = [
   { key: "description", label: "补充说明（可选）", icon: PhNotePencil },
-  { key: "has_narration", label: "是否需要AI视频配音", icon: PhPuzzlePiece },
+  { key: "mode", label: "创作模式", icon: PhPuzzlePiece },
   { key: "video_model", label: "模型选择", icon: PhGear },
 ];
 const extraIndex = ref(0);
 const extra = computed(() => EXTRA_PANES[extraIndex.value]);
 const extraFilled = computed(() => {
-  if (extra.value.key === "video_model") return true; // 有默认值，恒为已填
+  if (extra.value.key === "video_model" || extra.value.key === "mode") return true; // 有默认值，恒为已填
   return !!form.description.trim();
 });
 
@@ -265,7 +264,6 @@ async function onSubmit() {
       description: form.description.trim(),
       video_model: form.video_model,
       mode: form.mode,
-      has_narration: form.has_narration,
       // 参考图不在这里传：改到创建之后的选图页上传，好和搜到的图一起排序
     };
     await inputDraft.flush();
@@ -274,8 +272,8 @@ async function onSubmit() {
     inputDraft.finish();
     created.value = data;
     sessionStorage.setItem("travelgen_project_id", data.project_id);
-    message.success("项目已创建，正在搜索景点实景图片…");
-    router.push(`/project/${data.project_id}/references`);
+    message.success("项目已创建，正在生成创作方案…");
+    router.push(`/plan/${data.project_id}/brief`);
   } catch (e) {
     // 401 是登录态失效（token 过期 / 后端重启后内存会话丢失），不是后端没开 ——
     // 别把它套进「后端未连接」里，那会让人去查一个根本没坏的东西。
@@ -625,7 +623,7 @@ async function onSubmit() {
           <CraftSlot
             :label="extra.label"
             :icon="extra.icon"
-            :filled="extra.key === 'has_narration' || extraFilled"
+            :filled="extra.key === 'mode' || extraFilled"
           >
             <NInput
               v-if="extra.key === 'description'"
@@ -634,21 +632,21 @@ async function onSubmit() {
               :autosize="{ minRows: 1, maxRows: 3 }"
               placeholder="想要突出的元素、风格要求等（会注入 AI 的创作提示词）"
             />
-            <template v-else-if="extra.key === 'has_narration'">
+            <template v-else-if="extra.key === 'mode'">
               <div class="mini-seg">
                 <button
                   type="button"
-                  :class="{ on: form.has_narration }"
-                  @click="form.has_narration = true; form.mode = 'story'"
+                  :class="{ on: form.mode === 'story' }"
+                  @click="form.mode = 'story'"
                 >
-                  是
+                  视频 + AI 配音
                 </button>
                 <button
                   type="button"
-                  :class="{ on: !form.has_narration }"
-                  @click="form.has_narration = false; form.mode = 'quick'"
+                  :class="{ on: form.mode === 'quick' }"
+                  @click="form.mode = 'quick'"
                 >
-                  否
+                  仅视频
                 </button>
               </div>
             </template>
@@ -664,7 +662,6 @@ async function onSubmit() {
                   {{ m }}
                 </button>
               </div>
-              <div class="slot-note">Pro 版画质更高、生成更慢</div>
             </template>
           </CraftSlot>
           <div class="extra-side">

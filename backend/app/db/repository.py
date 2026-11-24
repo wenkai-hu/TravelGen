@@ -137,9 +137,14 @@ class Library:
             if asset:
                 vid = result.get("voice_id") or "custom_" + task.id
                 if not db.get(VoiceRecord, vid):
-                    description = data.get("request", {}).get("description") or result.get("description", "")
+                    request = data.get("request", {})
+                    description = (request.get("description")
+                                   or result.get("description") or "").strip()
+                    # 用户上传的音色可自带名字；Seedance 生成的候选仍沿用描述前 24 字。
+                    label = (request.get("name") or description or "").strip()
                     db.add(VoiceRecord(id=vid, user_id=project.user_id, asset_id=asset.id,
-                                       name=description[:24] or "自定义音色", description=description,
+                                       name=label[:24] or "自定义音色",
+                                       description=description or label,
                                        created_at=task.created_at))
         elif task.kind == "segment":
             planned = {s["segment_id"]: s for s in project.data.get("storyboard", {}).get("segments", [])}

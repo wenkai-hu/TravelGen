@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""百度千帆景点图片搜索：用户选图前只产生候选，不直接信任为真实地点。"""
-
+"""百度千帆景点图片搜索：按镜头需求分别搜图，用户选图前只产生候选，不直接信任为真实地点。"""
 import hashlib
 import json
 import time
@@ -56,10 +55,9 @@ def _extract_images(payload: Any, query: str = "") -> list[dict]:
 
 
 def _generate_search_keyword(city: str, location: str, theme: str) -> str:
-    """用 LLM 根据城市、景点、主题生成合适的搜索关键词。"""
+    """地点级搜索词（旧入口保留，兼容）。新流程优先用 shot 的 search_queries。"""
     kimi_provider = model_client.load_config()
     if not kimi_provider:
-        #  fallback: 直接拼接
         return " ".join(part for part in (city, location, theme, "实景 风景") if part)
 
     prompt = f"""你是一个图片搜索关键词助手。用户想搜索旅游景点图片，请根据以下信息生成一个适合百度图片搜索的关键词，不超过20字，只返回关键词本身。
@@ -80,19 +78,17 @@ def _generate_search_keyword(city: str, location: str, theme: str) -> str:
     result = model_client.call_model(kimi_provider, messages, temperature=0.7)
     if result:
         return result.strip()
-    # fallback
     return " ".join(part for part in (city, location, theme, "实景 风景") if part)
 
 
-def search_images(provider: dict, city: str, location: str, theme: str = "", top_k: int | None = None) -> list[dict]:
-    """搜索“城市 + 景点 + 主题 + 实景”，返回带稳定 candidate_id 的候选图片。"""
+def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
+    """按单个 query 搜索图片，返回带稳定 candidate_id 的候选。"""
     if not provider or not provider.get("api_key"):
         raise RuntimeError("百度千帆图片搜索未配置 API Key")
-    city, location, theme = (city or "").strip(), (location or "").strip(), (theme or "").strip()
-    query = _generate_search_keyword(city, location, theme)
+    query = (query or "").strip()
     if not query:
-        raise RuntimeError("城市和景点不能为空")
-    limit = max(1, min(30, int(top_k or provider.get("top_k", 30))))
+        return []
+    limit = max(1, min(30, int(limit or provider.get("top_k", 30))))
     body = {
         "messages": [{"content": query, "role": "user"}],
         "search_source": provider.get("search_source", "baidu_search_v2"),
@@ -108,7 +104,6 @@ def search_images(provider: dict, city: str, location: str, theme: str = "", top
         },
         method="POST",
     )
-    # 千帆边缘偶发 TLS 被重置（UNEXPECTED_EOF_WHILE_READING），单次失败不代表 Key 失效，重试即可。
     for attempt in range(3):
         try:
             with urllib.request.urlopen(request, timeout=40) as response:
@@ -117,7 +112,7 @@ def search_images(provider: dict, city: str, location: str, theme: str = "", top
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(f"百度千帆图片搜索失败 HTTP {exc.code}: {detail}") from exc
-        except OSError as exc:  # URLError / SSLError / ConnectionResetError 都属于这一类瞬时故障
+        except OSError as exc:
             if attempt < 2:
                 time.sleep(1.5 * (attempt + 1))
                 continue
@@ -128,3 +123,69 @@ def search_images(provider: dict, city: str, location: str, theme: str = "", top
     if payload.get("code") and payload.get("message"):
         raise RuntimeError(f"百度千帆图片搜索错误 {payload['code']}: {payload['message']}")
     return _extract_images(payload, query=query)[:limit]
+
+
+def search_images(provider: dict, city: str, location: str, theme: str = "", top_k: int | None = None) -> list[dict]:
+    """地点级搜索（旧入口，兼容调用）。新流程请用 search_shot_images。"""
+    city, location, theme = (city or "").strip(), (location or "").strip(), (theme or "").strip()
+    query = _generate_search_keyword(city, location, theme)
+    if not query:
+        raise RuntimeError("城市和景点不能为空")
+    return _search_by_query(provider, query, top_k or provider.get("top_k", 30))
+
+
+def generate_shot_queries(city: str, location: str, shot: dict) -> list[str]:
+    """镜头级搜索词：优先用 Director 预生成的 search_queries，缺了再兜底拼接。"""
+    queries = [str(q).strip() for q in (shot.get("search_queries") or []) if str(q).strip()]
+    if queries:
+        return queries[:3]
+    parts = [p for p in (
+        city, location, shot.get("subject"), shot.get("shot_size"), shot.get("time_of_day"), "实景"
+    ) if p]
+    return [" ".join(parts)]
+
+
+def search_shot_images(provider: dict, city: str, location: str, shot: dict, top_k: int | None = None) -> list[dict]:
+    """按镜头需求搜图：遍历该镜头的 search_queries 分别搜索并去重，候选带 shot_index。"""
+    queries = generate_shot_queries(city, location, shot)
+    if not queries:
+        return []
+    target = max(1, int(top_k or 6))
+    per_query = max(2, (target + len(queries) - 1) // len(queries))
+    found, seen = [], set()
+    for query in queries:
+        for candidate in _search_by_query(provider, query, per_query):
+            if candidate["image_url"] in seen:
+                continue
+            seen.add(candidate["image_url"])
+            candidate["shot_index"] = shot.get("shot_index")
+            candidate["shot_size"] = shot.get("shot_size")
+            candidate["time_of_day"] = shot.get("time_of_day")
+            candidate["subject"] = shot.get("subject")
+            found.append(candidate)
+    return found[: target]
+
+
+def regenerate_shot_queries(city: str, location: str, shot: dict) -> list[str]:
+    """用户改过骨架后，用 LLM 根据镜头字段重新生成 search_queries（对齐派生字段）。"""
+    kimi = model_client.load_config()
+    if not kimi:
+        return generate_shot_queries(city, location, shot)
+    prompt = f"""根据镜头需求生成 2 个图片搜索关键词，每个不超过 20 字。
+城市：{city or ''}｜地点：{location or ''}
+画面主体：{shot.get('subject', '')}｜景别：{shot.get('shot_size', '')}｜时间：{shot.get('time_of_day', '')}
+要求：关键词须含地点+主体+景别+时间，自然通顺，适合图片搜索。
+只输出 JSON 数组，例如 ["西湖 全景 航拍 清晨 薄雾"]。"""
+    text = model_client.call_model(kimi, [{"role": "user", "content": prompt}], temperature=0.7)
+    if text:
+        match = __import__("re").search(r"\[.*\]", text or "", __import__("re").S)
+        if match:
+            try:
+                arr = json.loads(match.group(0))
+                if isinstance(arr, list):
+                    cleaned = [str(q).strip() for q in arr if str(q).strip()]
+                    if cleaned:
+                        return cleaned[:3]
+            except (ValueError, TypeError):
+                pass
+    return generate_shot_queries(city, location, shot)

@@ -12,7 +12,15 @@ from . import ark_client, media_catalog, media_qc
 from ..core.config import REPO
 
 ROOT = REPO / "assets" / "media" / "voices" / "custom"
+UPLOAD_ROOT = ROOT / "uploads"
 TEST_NARRATION = "西湖的清晨，风把柳枝吹成了一句诗。"
+
+# 用户自传音色：允许的容器、单文件上限，以及截取成参考音频的最长时长。
+UPLOAD_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus",
+                   ".flac", ".webm", ".mp4"}
+UPLOAD_MAX_BYTES = 25 * 1024 * 1024
+UPLOAD_MAX_SECONDS = 15
+UPLOAD_MIN_SECONDS = 0.8
 
 
 def build_prompt(description: str) -> str:
@@ -33,6 +41,13 @@ def paths(project_id: str, task_id: str) -> tuple[Path, Path]:
     folder = ROOT / project_id / task_id
     folder.mkdir(parents=True, exist_ok=True)
     return folder / "seedance_raw.mp4", folder / "reference_voice.wav"
+
+
+def upload_paths(project_id: str, task_id: str) -> tuple[Path, Path]:
+    """用户上传的音色：原文件只做临时转换，保留统一格式的 WAV。"""
+    folder = UPLOAD_ROOT / project_id / task_id
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "upload_source", folder / "reference_voice.wav"
 
 
 def _sha256(path: Path) -> str:
@@ -86,4 +101,49 @@ def mock_candidate(project_id: str, task_id: str, description: str) -> dict:
         "preview_url": _asset_url(wav),
         "reference_sha256": _sha256(wav),
         "analysis": media_qc.inspect_wav(wav, 5.088),
+    }
+
+
+def store_upload(project_id: str, task_id: str, data: bytes, filename: str,
+                 name: str | None = None, description: str | None = None) -> dict:
+    """保存用户自己上传的参考音色，返回与自定义候选同形状的结果。
+
+    放宽了音色来源：用户不必使用系统跑出来的声音，上传一段自己的录音即可。
+    只接受 FFmpeg 能解出人声的音频，并统一成与预设一致的 32kHz 双声道 WAV，
+    后续 Seedance 参考音频链路与生成音色完全一致。
+    """
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in UPLOAD_SUFFIXES:
+        raise ValueError("只支持 mp3 / wav / m4a / aac / ogg / flac / webm 等常见音频格式")
+    source, wav = upload_paths(project_id, task_id)
+    source = source.with_suffix(suffix)
+    source.write_bytes(data)
+    try:
+        if not ark_client.normalize_audio(str(source), str(wav), UPLOAD_MAX_SECONDS):
+            shutil.rmtree(wav.parent, ignore_errors=True)
+            raise ValueError("读不到可用声音，请换一段能正常播放的音频")
+    finally:
+        source.unlink(missing_ok=True)
+
+    analysis = media_qc.inspect_wav(wav)
+    duration = float(analysis.get("duration_seconds") or 0)
+    if not analysis.get("has_audio"):
+        shutil.rmtree(wav.parent, ignore_errors=True)
+        raise ValueError("没有检测到清晰人声，请上传说话的录音，不要静音或纯音乐")
+    if duration < UPLOAD_MIN_SECONDS:
+        shutil.rmtree(wav.parent, ignore_errors=True)
+        raise ValueError("音频太短，请上传至少 1 秒的清晰人声")
+
+    label = " ".join((name or Path(filename or "").stem or "我上传的音色").split())[:24]
+    detail = " ".join((description or "").split())[:200]
+    return {
+        "status": "candidate_ready",
+        "name": label or "我上传的音色",
+        "description": detail or "用户上传的参考音频，可直接用于所有镜头",
+        "source": "upload",
+        "original_filename": Path(filename or "").name,
+        "reference_path": str(wav),
+        "preview_url": _asset_url(wav),
+        "reference_sha256": _sha256(wav),
+        "analysis": analysis,
     }

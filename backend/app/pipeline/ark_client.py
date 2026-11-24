@@ -188,6 +188,33 @@ def extract_audio(src, dest):
         return False
 
 
+def normalize_audio(src, dest, max_seconds=15):
+    """把用户上传的任意音频统一成与预设音色一致的 32kHz 双声道 PCM16 WAV。
+
+    超过 max_seconds 的部分直接截掉：参考音色只需要一小段稳定人声，
+    也避免 WAV 转 data-URI 后体积过大。
+    """
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        exe = get_ffmpeg_exe()
+    except ImportError:
+        return False
+    tmp = dest + ".tmp.wav"
+    cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn",
+           "-t", str(max_seconds), "-ac", "2", "-ar", "32000",
+           "-c:a", "pcm_s16le", tmp]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=300)
+        if result.returncode != 0:
+            return False
+        os.replace(tmp, dest)
+        return True
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return False
+
+
 def create_placeholder_av(dest, duration, resolution="720p", ratio="9:16"):
     """demo 模式生成带静音音轨的真实占位 Segment，走与正式成片相同的 AV 拼接。"""
     try:

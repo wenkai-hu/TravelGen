@@ -8,12 +8,21 @@ import {
   watch,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { NButton, NInput, NInputNumber, NSlider, useMessage } from "naive-ui";
+import {
+  NButton,
+  NInput,
+  NInputNumber,
+  NModal,
+  NPopconfirm,
+  NSlider,
+  useMessage,
+} from "naive-ui";
 import {
   PhCheck,
   PhClock,
   PhGear,
   PhMapPin,
+  PhPlus,
   PhWarning,
 } from "@phosphor-icons/vue";
 import { useProjectDraft } from "../composables/useProjectDraft";
@@ -33,14 +42,20 @@ import {
   regenerateSegment,
   regenerateShot,
   refreshBgmRecommendations,
+  reopenPlan,
   selectBgm,
   selectVoice,
   updateSegment,
   updateShot,
+  uploadShotReference,
+  uploadVoice,
 } from "../api";
 import { logout as clearSession } from "../auth";
 
 const POLL_MS = 2000;
+const MAX_VOICE_BYTES = 25 * 1024 * 1024;
+const UPLOAD_VOICE_ACCEPT =
+  "audio/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.webm,.mp4";
 const message = useMessage();
 const route = useRoute();
 const router = useRouter();
@@ -58,6 +73,17 @@ const bgmTracks = ref([]);
 const customVoiceDescription = ref(
   "温暖、自然、像真实旅行讲述者，普通话清晰但不过度播音",
 );
+// 上传自己的音色：+ 卡片 → 选文件 → 命名弹窗 → 上传并自动选用
+const voiceFileInput = ref(null);
+const uploadVoiceOpen = ref(false);
+const uploadVoiceBusy = ref(false);
+const uploadVoiceFile = ref(null);
+const uploadVoicePreview = ref("");
+const uploadVoiceName = ref("");
+const uploadVoiceDescription = ref("");
+const shotRefInput = ref(null);
+const pendingRefShotId = ref(null);
+const refUploading = ref(null);
 const editingShotId = ref(null);
 const editPrompt = ref("");
 const editNarration = ref("");
@@ -66,6 +92,7 @@ const savingShot = ref(false);
 const segmentNotes = reactive({});
 const localActive = reactive({});
 const actionBusy = ref(false);
+const backBusy = ref(false);
 const mixPending = ref(false);
 const selectedVariant = ref("with_bgm");
 const bgmGainDb = ref(0);
@@ -113,12 +140,22 @@ const voice = computed(() => project.value?.voice || {});
 const music = computed(() => project.value?.music || {});
 const voiceCandidates = computed(() => project.value?.voice_candidates || []);
 const segmentResults = computed(() => project.value?.segment_results || {});
+const generatedCount = computed(
+  () =>
+    Object.values(segmentResults.value).filter((result) =>
+      ["completed", "succeeded"].includes(result?.status),
+    ).length,
+);
 const finalVideo = computed(() => project.value?.final_video || {});
 const voiceReady = computed(() =>
-  isQuickMode.value ? ["selected", "skipped"].includes(voice.value.status) : voice.value.status === "selected"
+  isQuickMode.value
+    ? ["selected", "skipped"].includes(voice.value.status)
+    : voice.value.status === "selected",
 );
-const musicReady = computed(() =>
-  isQuickMode.value || ["selected", "explicit_none"].includes(music.value.status),
+const musicReady = computed(
+  () =>
+    isQuickMode.value ||
+    ["selected", "explicit_none"].includes(music.value.status),
 );
 const soundReady = computed(() => voiceReady.value && musicReady.value);
 const mixChanged = computed(
@@ -160,8 +197,14 @@ const referenceById = computed(() =>
 const phase = computed(() => {
   const status = project.value?.status;
   if (!project.value || loading.value) return "loading";
-  if (["plan_confirmed", "storyboarding", "quick_storyboarding"].includes(status)) return "preparing";
-  if (["waiting_storyboard_confirm", "waiting_quick_storyboard"].includes(status)) return "editing";
+  if (
+    ["plan_confirmed", "storyboarding", "quick_storyboarding"].includes(status)
+  )
+    return "preparing";
+  if (
+    ["waiting_storyboard_confirm", "waiting_quick_storyboard"].includes(status)
+  )
+    return "editing";
   if (status === "generating") return "generating";
   if (status === "video_ready") return "video_ready";
   if (status === "composing") return "composing";
@@ -182,6 +225,33 @@ function refsFor(shot) {
   return (shot.reference_asset_ids || [])
     .map((id) => referenceById.value[id])
     .filter(Boolean);
+}
+const MAX_REF_BYTES = 12 * 1024 * 1024;
+function isPrivacyError(segment) {
+  return String(stateFor(segment).error || "").includes("PrivacyInformation");
+}
+function pickShotReference(shot) {
+  pendingRefShotId.value = shot.shot_id;
+  shotRefInput.value?.click();
+}
+async function onShotRefPicked(event) {
+  const file = Array.from(event.target.files || [])[0];
+  event.target.value = "";
+  const shotId = pendingRefShotId.value;
+  pendingRefShotId.value = null;
+  if (!file || !shotId) return;
+  if (file.size > MAX_REF_BYTES)
+    return message.warning("参考图不能超过 12MB，请先压缩或裁剪");
+  refUploading.value = shotId;
+  try {
+    await uploadShotReference(pid.value, shotId, file);
+    message.success(`Shot ${shotId} 的参考图已更换，请重新生成该镜头`);
+    await refresh();
+  } catch (error) {
+    message.error(error.message || "更换参考图失败");
+  } finally {
+    refUploading.value = null;
+  }
 }
 function stateFor(segment) {
   if (
@@ -412,6 +482,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPolling();
   stopPreviewAudio();
+  setUploadPreview("");
 });
 watch(pid, (next, previous) => {
   if (next && next !== previous) {
@@ -423,6 +494,19 @@ watch(pid, (next, previous) => {
   }
 });
 
+async function backToPlan() {
+  if (backBusy.value) return;
+  backBusy.value = true;
+  try {
+    await reopenPlan(pid.value);
+    stopPolling();
+    router.push(`/plan/${pid.value}`);
+  } catch (error) {
+    message.error(error.message || "返回上一阶段失败");
+  } finally {
+    backBusy.value = false;
+  }
+}
 async function chooseVoice(payload) {
   actionBusy.value = true;
   try {
@@ -434,6 +518,11 @@ async function chooseVoice(payload) {
   } finally {
     actionBusy.value = false;
   }
+}
+function useVoice(item) {
+  // 已选中的音色重复点击不应再请求后端：音色未变时重选不应作废已生成镜头。
+  if (voice.value.voice_id === item.voice_id) return;
+  chooseVoice({ voice_id: item.voice_id });
 }
 async function generateCustomVoice() {
   const description = customVoiceDescription.value.trim();
@@ -447,6 +536,67 @@ async function generateCustomVoice() {
     message.error(error.message || "自定义音色生成失败");
   } finally {
     actionBusy.value = false;
+  }
+}
+
+function setUploadPreview(url) {
+  if (uploadVoicePreview.value) URL.revokeObjectURL(uploadVoicePreview.value);
+  uploadVoicePreview.value = url;
+}
+function pickOwnVoice() {
+  voiceFileInput.value?.click();
+}
+function onOwnVoicePicked(event) {
+  const file = Array.from(event.target.files || [])[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.size > MAX_VOICE_BYTES) {
+    return message.warning("音频文件不能超过 25MB，请先裁剪成一小段人声");
+  }
+  uploadVoiceFile.value = file;
+  setUploadPreview(URL.createObjectURL(file));
+  uploadVoiceName.value =
+    file.name
+      .replace(/\.[^.]+$/, "")
+      .trim()
+      .slice(0, 24) || "我上传的音色";
+  uploadVoiceDescription.value = "我上传的参考音频，可用于所有镜头";
+  uploadVoiceOpen.value = true;
+}
+function closeOwnVoiceUpload() {
+  uploadVoiceOpen.value = false;
+  uploadVoiceFile.value = null;
+  uploadVoiceName.value = "";
+  uploadVoiceDescription.value = "";
+  setUploadPreview("");
+}
+async function submitOwnVoice() {
+  const name = uploadVoiceName.value.trim();
+  if (!uploadVoiceFile.value) return message.warning("请先选择音频文件");
+  if (!name) return message.warning("给这个音色起个名字");
+  uploadVoiceBusy.value = true;
+  try {
+    const response = await uploadVoice(pid.value, {
+      file: uploadVoiceFile.value,
+      name,
+      description: uploadVoiceDescription.value.trim(),
+    });
+    const saved = response.voice;
+    closeOwnVoiceUpload();
+    await loadCatalogs();
+    try {
+      await selectVoice(pid.value, { voice_id: saved.voice_id });
+      message.success(`「${saved.name}」已上传并选用，后续镜头都会使用它`);
+    } catch {
+      message.warning(
+        `「${saved.name}」已保存到音色库；有镜头正在生成时不能切换音色，稍后再点「使用此音色」`,
+      );
+    }
+    await refresh();
+  } catch (error) {
+    message.error(error.message || "音色上传失败");
+  } finally {
+    uploadVoiceBusy.value = false;
   }
 }
 async function chooseBgm(bgmId = null) {
@@ -488,7 +638,7 @@ async function rerunRecommendations() {
   actionBusy.value = true;
   try {
     await refreshBgmRecommendations(pid.value);
-    message.info("KIMI 正在根据方案、旁白和分镜分析选曲方向…");
+    message.info("模型正在根据方案、旁白和分镜分析选曲方向…");
     await refresh();
   } catch (error) {
     message.error(error.message || "BGM 推荐启动失败");
@@ -546,7 +696,8 @@ async function saveSegmentNote(segment) {
   }
 }
 async function startSegments(ids, regenerate = false) {
-  if (!isQuickMode.value && !soundReady.value) return message.warning("请先确认参考音色和 BGM 选择");
+  if (!isQuickMode.value && !soundReady.value)
+    return message.warning("请先确认参考音色和 BGM 选择");
   if (!ids.length) return;
   actionBusy.value = true;
   ids.forEach((id) => {
@@ -648,6 +799,20 @@ async function replanShots() {
       />
     </div>
     <main class="stage">
+      <input
+        ref="voiceFileInput"
+        type="file"
+        :accept="UPLOAD_VOICE_ACCEPT"
+        class="voice-file-input"
+        @change="onOwnVoicePicked"
+      />
+      <input
+        ref="shotRefInput"
+        type="file"
+        accept="image/*"
+        class="voice-file-input"
+        @change="onShotRefPicked"
+      />
       <section v-if="phase === 'loading'" class="card center">
         <div class="spin-ring"></div>
         <p>正在读取项目…</p>
@@ -680,9 +845,27 @@ async function replanShots() {
               {{ req.duration_s }}s　{{ req.aspect_ratio }}
             </p>
           </div>
-          <div class="summary-status">
-            <b>{{ project?.progress || 0 }}%</b
-            ><span>{{ project?.message }}</span>
+          <div class="summary-side">
+            <NPopconfirm
+              v-if="!isQuickMode"
+              positive-text="返回修改"
+              negative-text="取消"
+              @positive-click="backToPlan"
+            >
+              <template #trigger>
+                <NButton size="small" :loading="backBusy"
+                  >← 返回上一阶段</NButton
+                >
+              </template>
+              {{
+                generatedCount
+                  ? `返回后可修改创作方案与旁白；重新确认方案会作废当前分镜和已生成的 ${generatedCount} 个镜头，需要重新生成。`
+                  : "返回后可修改创作方案与旁白，确认方案后再生成分镜。"
+              }}
+            </NPopconfirm>
+            <div class="summary-status">
+              <b>{{ project?.progress || 0 }}%</b>
+            </div>
           </div>
         </section>
 
@@ -710,7 +893,7 @@ async function replanShots() {
                 voiceTab = 'mine';
                 loadCatalogs();
               "
-              >我的音色 · {{ myVoices.length }}</NButton
+              >我的音色库</NButton
             >
             <router-link to="/library?tab=voices">管理音色库 →</router-link>
           </div>
@@ -718,19 +901,31 @@ async function replanShots() {
             v-if="voiceTab === 'mine' && !myVoices.length"
             class="voice-library-empty"
           >
-            还没有收藏的声音。在下方生成自定义音色后，会自动保存到音色库。
+            还没有收藏的声音。点「上传我的音色」添加自己的录音，或在下方生成自定义音色。
           </p>
           <div class="media-grid voices">
+            <button
+              v-if="voiceTab === 'mine'"
+              type="button"
+              class="voice-upload-card"
+              :disabled="uploadVoiceBusy"
+              @click="pickOwnVoice"
+            >
+              <span class="voice-upload-plus"
+                ><PhPlus :size="20" weight="bold"
+              /></span>
+              <b>上传我的音色</b>
+              <small>mp3 / wav / m4a，3–10 秒清晰音色</small>
+            </button>
             <article
               v-for="item in shownVoices"
               :key="item.voice_id"
               class="media-option"
               :class="{ selected: voice.voice_id === item.voice_id }"
             >
-              <div>
+              <div class="media-option-body">
                 <b>{{ item.name }}</b>
                 <p>{{ item.description }}</p>
-                <small>{{ (item.recommended_scenes || []).join(" · ") }}</small>
               </div>
               <audio
                 :src="item.preview_url"
@@ -744,7 +939,7 @@ async function replanShots() {
                 :disabled="
                   actionBusy || item.available === false || activeIds.size > 0
                 "
-                @click="chooseVoice({ voice_id: item.voice_id })"
+                @click="useVoice(item)"
                 >{{
                   voice.voice_id === item.voice_id ? "已选择" : "使用此音色"
                 }}</NButton
@@ -753,7 +948,7 @@ async function replanShots() {
           </div>
           <div class="custom-voice">
             <div>
-              <b>预设都不合适？让 Seedance 生成试听音色</b>
+              <b>预设都不合适？试一试自己定制音色</b>
               <p>描述年龄感、音高、气质、语速和口音</p>
             </div>
             <NInput
@@ -834,12 +1029,12 @@ async function replanShots() {
                 :loading="music.recommendation_status === 'recommending'"
                 :disabled="actionBusy"
                 @click="rerunRecommendations"
-                >不满意现有曲目？让 KIMI 建议选曲方向</NButton
+                >不满意现有曲目？让模型建议选曲方向</NButton
               >
             </div>
           </div>
           <div v-if="recommendation" class="recommendations">
-            <b>KIMI 给出的独立选曲方向</b>
+            <b>模型给出的独立选曲方向</b>
             <p>
               <strong>类型：</strong>{{ recommendation.style }} ·
               <strong>节奏：</strong>{{ recommendation.tempo }}
@@ -869,7 +1064,7 @@ async function replanShots() {
                 recommended: isRecommended(track),
               }"
             >
-              <div>
+              <div class="media-option-body">
                 <b
                   >{{ track.title }}
                   <i v-if="isRecommended(track)">匹配类型</i></b
@@ -922,7 +1117,9 @@ async function replanShots() {
         <div class="guide" :class="{ blocked: !isQuickMode && !soundReady }">
           <b>{{
             isQuickMode || soundReady
-              ? isQuickMode ? "快速画面模式，直接生成镜头" : "声音设置已确认，可以生成镜头"
+              ? isQuickMode
+                ? "仅视频模式，直接生成镜头"
+                : "声音设置已确认，可以生成镜头"
               : "生成前还需要确认声音设置"
           }}</b
           ><span>{{
@@ -989,12 +1186,6 @@ async function replanShots() {
               }}</NButton
             >
           </header>
-          <div v-if="!isQuickMode" class="narration">
-            <b>本段旁白</b>
-            <p>
-              {{ segment.narration_text || "本段没有旁白，仅保留自然环境声" }}
-            </p>
-          </div>
           <div v-if="!shotPlan" class="transition-row">
             <NInput
               v-model:value="segmentNotes[segment.segment_id]"
@@ -1053,6 +1244,15 @@ async function replanShots() {
                       :disabled="stateFor(segment).status === 'generating'"
                       @click="startEdit(shot)"
                       >编辑 Shot</NButton
+                    ><NButton
+                      v-if="stateFor(segment).status === 'failed'"
+                      size="small"
+                      quaternary
+                      title="参考图含真人被平台拦截时，换一张不含正脸真人的图"
+                      :loading="refUploading === shot.shot_id"
+                      :disabled="stateFor(segment).status === 'generating'"
+                      @click="pickShotReference(shot)"
+                      >换参考图</NButton
                     >
                   </div></template
                 >
@@ -1114,6 +1314,9 @@ async function replanShots() {
             class="error-text"
           >
             {{ stateFor(segment).error || "生成失败，请重新生成此镜头" }}
+          </p>
+          <p v-if="isPrivacyError(segment)" class="privacy-hint">
+            参考图里含可识别的真人，被平台隐私安全审核拦截。请点上方「换参考图」上传一张不含正脸真人的照片，再重新生成该镜头。
           </p>
         </section>
 
@@ -1295,6 +1498,53 @@ async function replanShots() {
         <NButton @click="refresh">刷新</NButton>
       </section>
     </main>
+    <NModal
+      v-model:show="uploadVoiceOpen"
+      preset="card"
+      title="上传我的音色"
+      style="width: 460px; max-width: 92vw"
+      :mask-closable="!uploadVoiceBusy"
+      :closable="!uploadVoiceBusy"
+      @after-leave="closeOwnVoiceUpload"
+    >
+      <div class="voice-upload-body">
+        <audio
+          v-if="uploadVoicePreview"
+          :src="uploadVoicePreview"
+          controls
+          preload="metadata"
+        ></audio>
+        <span class="voice-upload-label">音色名称</span>
+        <NInput
+          v-model:value="uploadVoiceName"
+          maxlength="24"
+          show-count
+          placeholder="例如：我的旁白声"
+          @keyup.enter="submitOwnVoice"
+        />
+        <span class="voice-upload-label">一句话描述（可选）</span>
+        <NInput
+          v-model:value="uploadVoiceDescription"
+          maxlength="200"
+          placeholder="例如：低沉、语速偏慢的普通话男声"
+        />
+        <p class="voice-upload-tip">
+          建议上传 3–10
+          秒、只有一个人说话的干净录音；背景音乐和多人交谈会降低还原度。上传后可直接用于后续所有镜头。
+        </p>
+      </div>
+      <div class="voice-upload-actions">
+        <NButton :disabled="uploadVoiceBusy" @click="closeOwnVoiceUpload"
+          >取消</NButton
+        ><NButton
+          type="primary"
+          :loading="uploadVoiceBusy"
+          :disabled="!uploadVoiceFile || !uploadVoiceName.trim()"
+          @click="submitOwnVoice"
+          >上传并使用</NButton
+        >
+      </div>
+    </NModal>
     <footer class="footer">
       TravelGen · 面向浙江文旅的 AIGC 短视频生成系统
     </footer>
@@ -1319,6 +1569,79 @@ async function replanShots() {
   color: var(--color-ink-muted);
   padding: 12px 0;
   font-size: 13px;
+}
+.voice-file-input {
+  display: none;
+}
+.voice-upload-card {
+  min-width: 0;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--color-primary);
+  border-radius: 10px;
+  background: var(--status-ok-faint);
+  color: var(--color-primary-deep);
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.voice-upload-card:hover:not(:disabled) {
+  background: var(--color-primary-light);
+  border-color: var(--color-primary-deep);
+}
+.voice-upload-card:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+.voice-upload-card b {
+  font-size: 14px;
+}
+.voice-upload-card small {
+  color: var(--color-ink-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.voice-upload-plus {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-primary-light);
+  border-radius: 50%;
+  background: var(--color-card);
+  color: var(--color-primary);
+}
+.voice-upload-body {
+  display: grid;
+  gap: 8px;
+}
+.voice-upload-label {
+  color: var(--color-ink-sub);
+  font-size: 12px;
+  font-weight: 600;
+}
+.voice-upload-body audio {
+  width: 100%;
+  height: 36px;
+}
+.voice-upload-tip {
+  margin: 2px 0 0;
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.voice-upload-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
 }
 .page {
   min-height: 100vh;
@@ -1479,19 +1802,17 @@ h1 {
 .summary p {
   margin-bottom: 0;
 }
+.summary-side {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
 .summary-status {
-  min-width: 210px;
   text-align: right;
-  display: grid;
-  gap: 3px;
 }
 .summary-status b {
   font-size: 24px;
   color: var(--color-primary);
-}
-.summary-status span {
-  color: var(--color-ink-sub);
-  font-size: 12px;
 }
 .selector-card {
   margin-bottom: 16px;
@@ -1542,12 +1863,15 @@ h1 {
 .media-option {
   min-width: 0;
   padding: 13px;
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 9px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: var(--surface-elevated);
+}
+.media-option-body {
+  flex: 1;
 }
 .media-option.selected {
   border-color: var(--color-primary);
@@ -1765,17 +2089,6 @@ h1 {
   color: var(--status-bad-fg);
   background: var(--status-bad-bg);
 }
-.narration {
-  margin-top: 14px;
-  padding: 10px 13px;
-  border-radius: 8px;
-  background: var(--surface-sunken);
-}
-.narration p {
-  margin: 5px 0 0;
-  line-height: 1.6;
-  font-size: 13px;
-}
 .transition-row {
   margin-top: 12px;
   display: grid;
@@ -1873,6 +2186,12 @@ h1 {
   color: var(--color-error);
   font-size: 13px;
 }
+.privacy-hint {
+  margin: 8px 0 0;
+  color: var(--color-ink-sub);
+  font-size: 12px;
+  line-height: 1.6;
+}
 .final-actions {
   display: flex;
   align-items: center;
@@ -1969,6 +2288,10 @@ h1 {
   }
   .summary-status {
     text-align: left;
+  }
+  .summary-side {
+    flex-wrap: wrap;
+    justify-content: space-between;
   }
   .media-grid.voices,
   .media-grid.bgms {

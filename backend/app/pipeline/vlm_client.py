@@ -10,12 +10,21 @@ import urllib.error
 import urllib.request
 
 
-VISUAL_OBSERVATION_PROMPT = """你是文旅视频项目的实景参考图分析器。只记录图片中直接可见的内容。
+VISUAL_OBSERVATION_PROMPT = """你是文旅视频项目的实景参考图分析器。只记录图片中直接可见的内容，同时给出这张图能否作为实景参考图的质量判定。
 
 约束：
 1. 不要根据文件名、用户暗示或常识断言具体地点；无法从画面确认的地名放入 uncertain。
 2. 不要编造建筑年代、历史事件、精确地理位置或不可见区域。
 3. 输出一个严格 JSON 对象，不要 Markdown 代码块或额外说明。
+
+质量判定（quality）：
+- verdict 为 "pass" 或 "reject"。
+- 出现以下任一情况判 reject 并写 reject_reason：
+  - watermark：画面有明显水印、logo、文字标；
+  - low_quality：模糊、噪点严重、分辨率低、过度压缩；
+  - collage：多张照片拼接/拼贴的合成图；
+  - mismatch：画面主体与期望的旅游实景明显不符（如纯人物自拍、纯室内、纯商品图）。
+- 通过时 verdict="pass"、reject_reason=null。
 
 输出结构：
 {
@@ -34,12 +43,16 @@ VISUAL_OBSERVATION_PROMPT = """你是文旅视频项目的实景参考图分析�
     "weather": "可见判断或无法判断",
     "season": "可见判断或无法判断"
   },
-  "must_keep_candidates": ["视频生成中值得保持的结构和辨识特征"],
-  "allowed_changes": ["不破坏地点结构时可以变化的动态元素"],
-  "suitable_shots": ["图片能够支持的镜头设计"],
-  "unsupported_or_risky_shots": ["图片无法可靠支持的视角或运动"],
+  "must_keep_candidates": ["该地点可辨识的稳定结构特征（建筑轮廓、材质色彩、地标部件、稳定方位）；不要写人物动作、机位、光线、构图或照片里的临时元素"],
+  "allowed_changes": ["不破坏地点辨识度时可以自由设计的内容：运镜与景别、人物动作与走位、天气与光线变化、烟雾/水汽/落叶/飞鸟等环境细节、前景遮挡"],
+  "suitable_shots": ["图片能够支持或合理延伸的镜头设计"],
+  "unsupported_or_risky_shots": ["仅凭这张图无法可靠生成的视角或结构，如没拍到过的高空俯瞰、看不到的背面立面"],
   "visible_text": ["能明确读出的文字；没有则为空数组"],
-  "uncertain": ["无法确认或可能误判的内容"]
+  "uncertain": ["无法确认或可能误判的内容"],
+  "quality": {
+    "verdict": "pass",
+    "reject_reason": null
+  }
 }"""
 
 

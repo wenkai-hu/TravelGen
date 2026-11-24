@@ -130,9 +130,20 @@ async def retry_project(pid: str, user: str = Depends(get_current_user)):
     if stage == "storyboarding" or (project.copywriting and not project.storyboard.get("scenes")):
         project.status = "storyboarding"
         job = workflow._run_storyboard(project)
-    elif stage == "planning" or project.reference_assets:
-        project.status = "planning"
-        job = workflow._run_plan(project)
+    elif stage in ("planning", "copywriting") or project.reference_assets:
+        if project.request.get("mode") == "quick":
+            project.status = "waiting_quick_storyboard"
+            project.message = "已恢复，可快速生成分镜"
+            project.interrupted_stage = None
+            project.dump()
+            return {"status": project.status}
+        project.status = "copywriting"
+        job = workflow._run_copywriting(project)
+    elif stage == "planning_brief" or (
+        (project.planning or {}).get("shot_wishlist") and not project.reference_candidates
+    ):
+        project.status = "planning_brief"
+        job = workflow._run_plan_brief(project)
     else:
         project.status = "searching_references"
         job = workflow._run_reference_search(project)

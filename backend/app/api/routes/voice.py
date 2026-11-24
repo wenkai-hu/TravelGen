@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""音色接口：预设列表、自定义音色候选生成、音色确认。"""
+"""音色接口：预设列表、自定义音色候选生成、音色上传与确认。"""
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from ...domain import project as P
-from ...pipeline import media_catalog
+from ...pipeline import media_catalog, voice_sample_pipeline
 from ...schemas import VoiceCandidateRequest, VoiceSelectionRequest
 from ...services import workflow
 from ..deps import get_current_user
@@ -20,6 +20,56 @@ router = APIRouter(tags=["音色"])
 async def get_voice_presets(user: str = Depends(get_current_user)):
     return {"voices": [{key: value for key, value in item.items() if key != "local_path"}
                        for item in media_catalog.voice_presets()]}
+
+
+@router.post("/projects/{pid}/voice-uploads", status_code=201)
+async def upload_voice(pid: str,
+                       file: UploadFile | None = File(None),
+                       name: str | None = Form(None),
+                       description: str | None = Form(None),
+                       user: str = Depends(get_current_user)):
+    """上传用户自己的参考音色：不经过 Seedance 生成，转码后直接进入音色库。
+
+    音色来源不再局限于系统生成的候选；上传音频按预设口径转成 32kHz WAV，
+    之后与预设音色走完全相同的确认/生成链路。
+    """
+    project = workflow._owned_project(pid, user)
+    if file is None or not file.filename:
+        workflow._err(400, "invalid_param", "请选择要上传的音频文件")
+    data = await file.read(voice_sample_pipeline.UPLOAD_MAX_BYTES + 1)
+    if not data:
+        workflow._err(400, "invalid_param", "上传的音频文件是空的")
+    if len(data) > voice_sample_pipeline.UPLOAD_MAX_BYTES:
+        workflow._err(413, "file_too_large",
+                      f"音频文件不能超过 {voice_sample_pipeline.UPLOAD_MAX_BYTES // (1024 * 1024)}MB")
+    tid = workflow._new_id("voice")
+    try:
+        result = await asyncio.to_thread(
+            voice_sample_pipeline.store_upload, pid, tid, data, file.filename,
+            name, description)
+    except ValueError as exc:
+        workflow._err(400, "invalid_audio", str(exc))
+    vid = f"custom_{tid}"
+    result["voice_id"] = vid
+    # 上传同样落一条 voice 任务：仓库据此把音频归档进 assets / voices。
+    # 不挂到 project.voice_tasks —— 那是生成候选列表，上传不该多出一条待确认候选。
+    task = P.VoiceTask(tid, pid, {"name": result["name"],
+                                  "description": result["description"],
+                                  "source": "upload",
+                                  "original_filename": result["original_filename"]})
+    task.status, task.progress, task.message = "completed", 100, "已上传你的参考音色"
+    task.result = result
+    P.VOICE_TASKS[tid] = task
+    task.dump()
+    saved = None
+    if P.STORAGE is not None:
+        saved = next((item for item in P.STORAGE.voices(user)
+                      if item["voice_id"] == vid), None)
+    if saved is None:  # 无数据库的文件存档模式：仍返回可直接确认的播放信息
+        saved = {"voice_id": vid, "name": result["name"],
+                 "description": result["description"],
+                 "preview_url": result["preview_url"], "available": True}
+    return {"project_id": pid, "voice": saved}
 
 
 @router.post("/projects/{pid}/voice-candidates", status_code=202)
@@ -90,15 +140,26 @@ async def select_voice(pid: str, req: VoiceSelectionRequest,
             workflow._err(409, "voice_not_ready", "自定义音色候选尚未生成完成")
         voice = dict(task.result)
         voice.pop("status", None)
-    version = int((project.voice or {}).get("version", 0)) + 1
-    project.voice = {"status": "selected", "version": version, **voice}
-    for segment in project.storyboard.get("segments", []):
-        if project.segment_tasks:
-            segment["status"] = "stale"
-    workflow._invalidate_render(project)
-    if project.storyboard.get("segments"):
-        project.status, project.progress, project.message = (
-            "waiting_storyboard_confirm", 40, "参考音色已确认，可生成或重新生成镜头")
+    current = project.voice or {}
+    same_reference = (
+        current.get("status") == "selected"
+        and bool(current.get("reference_sha256"))
+        and current.get("reference_sha256") == voice.get("reference_sha256")
+    )
+    if same_reference:
+        # 重复确认同一个音色：只刷新展示信息，不递增版本、不作废已生成素材。
+        project.voice = {**current, **voice}
+        P.recompute_project_status(project)
+    else:
+        version = int(current.get("version", 0)) + 1
+        project.voice = {"status": "selected", "version": version, **voice}
+        for segment in project.storyboard.get("segments", []):
+            if project.segment_tasks:
+                segment["status"] = "stale"
+        workflow._invalidate_render(project)
+        if project.storyboard.get("segments"):
+            project.status, project.progress, project.message = (
+                "waiting_storyboard_confirm", 40, "参考音色已确认，可生成或重新生成镜头")
     project.dump()
     return {"project_id": pid, "voice": {
         key: value for key, value in project.voice.items()

@@ -20,6 +20,7 @@ from .project import (
     load_voice_task,
     merge_segment_results,
     recompute_project_status,
+    voice_reference_matches,
 )
 
 __all__ = [
@@ -42,4 +43,5 @@ __all__ = [
     "load_voice_task",
     "merge_segment_results",
     "recompute_project_status",
+    "voice_reference_matches",
 ]
