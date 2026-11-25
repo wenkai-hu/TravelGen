@@ -32,3 +32,23 @@ def db_async_url() -> str:
             f"{CONFIG_PATH} 缺少 db.async_url（如 mysql+aiomysql://root:***@localhost:3306/travelgen）"
         )
     return url
+
+
+def dev_flags() -> dict:
+    """本地开发开关：读 experiments/config.json 的 ``dev`` 段。
+
+    用途是让同一份代码在本地调试时放宽约束（例如免邀请码注册、关闭登录限流），
+    而生产环境保持严格。**读取失败或没有 dev 段时一律返回空 dict**，即安全默认。
+
+    示例（本地 experiments/config.json）::
+
+        "dev": {"require_invite": false, "rate_limit": false}
+    """
+    try:
+        if not CONFIG_PATH.exists():
+            return {}
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        dev = cfg.get("dev") or {}
+        return dev if isinstance(dev, dict) else {}
+    except (OSError, ValueError):
+        return {}

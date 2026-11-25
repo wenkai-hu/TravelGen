@@ -31,6 +31,11 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def hash_invite_code(code: str) -> str:
+    """邀请码做 sha256 哈希后落库，明文只在生成时打印一次。"""
+    return hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+
+
 def create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     SESSIONS[token] = user_id

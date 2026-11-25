@@ -249,7 +249,16 @@ export function searchKb(q, topK = 5) {
   return request(`/api/kb/search?q=${encodeURIComponent(q)}&top_k=${topK}`)
 }
 
-// 登录注册（/api/auth/*，后端 backend/db/auth.py）
+// 登录注册（/api/auth/*，后端 backend/app/api/routes/auth.py）
+// 注册策略：生产环境要求邀请码，本地调试可关闭（由后端 /api/auth/registration-policy 返回）
+export async function getAuthPolicy() {
+  try {
+    return await request('/api/auth/registration-policy')
+  } catch {
+    // 取不到策略时按「需要邀请码」处理（安全默认）
+    return { require_invite: true, rate_limit: true }
+  }
+}
 export function register(payload) {
   return request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) })
 }

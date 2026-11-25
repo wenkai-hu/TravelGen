@@ -14,7 +14,11 @@ backend/
 ├── requirements.txt
 ├── test_http_transport.py     # 单元测试（HTTP 传输层）
 ├── test_library_storage.py    # 集成测试（SQLite 内存库，不依赖 MySQL）
-├── tests/                     # 开发/实验性测试（部分需真实模型 Key）
+├── test_voice_upload.py       # 集成测试（上传音色）
+├── test_shot_reference.py     # 集成测试（单镜参考图）
+├── test_plan_reopen.py        # 集成测试（方案回退）
+├── test_copywriting_style.py  # 单元测试（旁白风格校验）
+├── tests/                     # 早期单元/集成测试（基于 mock，不联网）
 └── app/
     ├── main.py                # FastAPI 应用工厂、lifespan、CORS、静态挂载
     ├── core/                  # 配置 / 常量 / 安全（无业务依赖）
@@ -106,20 +110,26 @@ python main.py
 
 ## 测试
 
-不依赖 MySQL 的测试（用 SQLite 内存库 + mock 模型调用）：
+不依赖 MySQL 的测试（用 SQLite 内存库 + mock 模型调用），`backend/` 根目录下：
 
 ```bash
 cd backend
 ..\.venv\Scripts\python.exe -m unittest discover -s . -p test_http_transport.py -v
 ..\.venv\Scripts\python.exe -m unittest discover -s . -p test_library_storage.py -v
 ..\.venv\Scripts\python.exe -m unittest discover -s . -p test_voice_upload.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_shot_reference.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_plan_reopen.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s . -p test_copywriting_style.py -v
 ```
 
 - `test_http_transport.py`：HTTP 传输层（curl/标准库双通道、密钥不进进程参数）。
-- `test_library_storage.py`：项目/任务持久化、素材归档、跨用户隔离、音色复用、中断恢复、草稿启动等 13 个集成用例。
+- `test_library_storage.py`：项目/任务持久化、素材归档、跨用户隔离、音色复用、中断恢复、草稿启动等集成用例。
 - `test_voice_upload.py`：上传自己的音色（转码、入库、截断、静音/格式/时长校验、跨用户隔离）。
+- `test_shot_reference.py`：单镜参考图替换、非图片文件拒绝、镜头标脏。
+- `test_plan_reopen.py`：从分镜/音色阶段退回方案确认，只回退状态，重新确认时才作废下游。
+- `test_copywriting_style.py`：旁白文案风格校验（动作清单、镜头术语会被拦下）。
 
-`tests/` 目录下的脚本是开发期的模型评测/冒烟测试，部分需要真实 provider Key 与联网，按需运行。
+`tests/` 目录下保留早期基于 mock 的单元/集成测试（`test_model_client.py`、`test_visual_rag.py`、`test_v1_visual_flow.py`），不需要 provider Key。依赖真实 Key 与联网的一次性评测/冒烟脚本已移除。
 
 ## 模式与落盘
 

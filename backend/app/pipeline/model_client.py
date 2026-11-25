@@ -48,6 +48,24 @@ def _resolve_provider(config, provider, seen=None):
     if env_name and not resolved.get("api_key"):
         resolved["api_key"] = os.environ.get(env_name, "") or _read_env_value(
             resolved.get("env_file"), env_name)
+
+    # 多 Key 轮换：主 Key 额度用尽时自动切到备用 Key（如免费额度 50 次/账号）。
+    # api_key_env_fallbacks 放环境变量名（推荐，Key 不落配置文件）；
+    # api_key_fallbacks 可直接放明文，仅用于本地调试。
+    keys: list[str] = []
+    primary = str(resolved.get("api_key") or "").strip()
+    if primary:
+        keys.append(primary)
+    for extra_env in resolved.get("api_key_env_fallbacks") or []:
+        extra = (os.environ.get(str(extra_env), "") or _read_env_value(
+            resolved.get("env_file"), str(extra_env))).strip()
+        if extra and extra not in keys:
+            keys.append(extra)
+    for extra in resolved.get("api_key_fallbacks") or []:
+        extra = str(extra or "").strip()
+        if extra and extra not in keys:
+            keys.append(extra)
+    resolved["api_keys"] = keys
     return resolved
 
 

@@ -1545,9 +1545,6 @@ async function replanShots() {
         >
       </div>
     </NModal>
-    <footer class="footer">
-      TravelGen · 面向浙江文旅的 AIGC 短视频生成系统
-    </footer>
   </div>
 </template>
 

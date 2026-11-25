@@ -1,10 +1,10 @@
 <script setup>
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { NAlert, NButton, NInput, useMessage } from "naive-ui";
 import { PhArrowLeft } from "@phosphor-icons/vue";
 import ThemeToggle from "../components/ThemeToggle.vue";
-import { login, register } from "../api";
+import { getAuthPolicy, login, register } from "../api";
 import { setSession } from "../auth";
 import logoUrl from "../images/logo.png";
 
@@ -16,8 +16,16 @@ const mode = ref("login"); // login | register
 const username = ref("");
 const password = ref("");
 const confirm = ref("");
+const inviteCode = ref("");
 const loading = ref(false);
 const error = ref("");
+// 注册策略由后端下发：生产环境要求邀请码，本地调试可关闭（免邀请码注册）。
+const requireInvite = ref(true);
+
+onMounted(async () => {
+  const policy = await getAuthPolicy();
+  requireInvite.value = policy?.require_invite !== false;
+});
 
 async function onSubmit() {
   error.value = "";
@@ -26,13 +34,17 @@ async function onSubmit() {
   if (password.value.length < 6) return message.warning("密码至少 6 位");
   if (mode.value === "register" && password.value !== confirm.value)
     return message.warning("两次输入的密码不一致");
+  if (mode.value === "register" && requireInvite.value && !inviteCode.value.trim())
+    return message.warning("请输入邀请码");
   loading.value = true;
   try {
     if (mode.value === "register") {
-      await register({ username: name, password: password.value });
+      const payload = { username: name, password: password.value };
+      if (inviteCode.value.trim()) payload.invite_code = inviteCode.value.trim();
+      await register(payload);
       message.success("注册成功，请登录");
       mode.value = "login";
-      password.value = confirm.value = "";
+      password.value = confirm.value = inviteCode.value = "";
     } else {
       const data = await login({ username: name, password: password.value });
       setSession(data.token, data.username);
@@ -130,6 +142,18 @@ async function onSubmit() {
             size="large"
             show-password-on="click"
             placeholder="请再次输入密码"
+            @keyup.enter="onSubmit"
+          />
+        </div>
+        <div v-if="mode === 'register'" class="field">
+          <div class="field-top">
+            <label>邀请码</label>
+            <span class="rule">{{ requireInvite ? "注册需要邀请码" : "本地调试可留空" }}</span>
+          </div>
+          <NInput
+            v-model:value="inviteCode"
+            size="large"
+            :placeholder="requireInvite ? '请输入邀请码' : '可留空'"
             @keyup.enter="onSubmit"
           />
         </div>

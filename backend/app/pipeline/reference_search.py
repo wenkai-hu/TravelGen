@@ -81,14 +81,45 @@ def _generate_search_keyword(city: str, location: str, theme: str) -> str:
     return " ".join(part for part in (city, location, theme, "实景 风景") if part)
 
 
-def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
-    """按单个 query 搜索图片，返回带稳定 candidate_id 的候选。"""
-    if not provider or not provider.get("api_key"):
-        raise RuntimeError("百度千帆图片搜索未配置 API Key")
-    query = (query or "").strip()
-    if not query:
-        return []
-    limit = max(1, min(30, int(limit or provider.get("top_k", 30))))
+# 进程内记录当前可用的 Key 下标：某个 Key 额度用尽后自动切到下一个，
+# 之后请求直接走新 Key，不再反复打无效请求（服务单进程，模块级状态即可）。
+_key_index = 0
+
+# 「这个 Key 不能用了，换下一个」的信号：额度耗尽 / 认证失败类错误。
+_KEY_UNUSABLE_HINTS = (
+    "quota", "limit", "exceed", "insufficient", "balance", "arrear",
+    "forbidden", "unauthorized", "invalid api key", "authentication",
+    "额度", "配额", "欠费", "余额", "超出",
+)
+
+
+class _KeyUnusable(RuntimeError):
+    """当前 Key 不可用（额度耗尽 / 认证失败），应切换到下一个 Key。"""
+
+
+def _candidate_keys(provider: dict) -> list[str]:
+    """取该 provider 可用的 Key 列表（主 Key 在前，备用在后）。"""
+    keys = provider.get("api_keys") or []
+    if isinstance(keys, str):
+        keys = [keys]
+    keys = [str(key).strip() for key in keys if str(key).strip()]
+    if not keys:
+        single = str(provider.get("api_key") or "").strip()
+        if single:
+            keys = [single]
+    return keys
+
+
+def _is_key_unusable(status, detail: str) -> bool:
+    """额度/认证类错误判定：是则换 Key，否则按普通失败上抛。"""
+    if str(status).strip() in ("401", "403", "429"):
+        return True
+    text = f"{status} {detail}".lower()
+    return any(hint in text for hint in _KEY_UNUSABLE_HINTS)
+
+
+def _request_once(provider: dict, api_key: str, query: str, limit: int) -> list[dict]:
+    """用指定 Key 发一次搜索。额度/认证失败抛 _KeyUnusable，其它失败抛 RuntimeError。"""
     body = {
         "messages": [{"content": query, "role": "user"}],
         "search_source": provider.get("search_source", "baidu_search_v2"),
@@ -99,7 +130,7 @@ def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
         url,
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {provider['api_key']}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
         method="POST",
@@ -111,6 +142,8 @@ def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
             break
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:500]
+            if _is_key_unusable(exc.code, detail):
+                raise _KeyUnusable(f"HTTP {exc.code}: {detail}") from exc
             raise RuntimeError(f"百度千帆图片搜索失败 HTTP {exc.code}: {detail}") from exc
         except OSError as exc:
             if attempt < 2:
@@ -121,8 +154,41 @@ def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
     if not isinstance(payload, dict):
         raise RuntimeError("百度千帆图片搜索返回格式异常")
     if payload.get("code") and payload.get("message"):
-        raise RuntimeError(f"百度千帆图片搜索错误 {payload['code']}: {payload['message']}")
+        message = f"{payload['code']}: {payload['message']}"
+        if _is_key_unusable(payload.get("code"), message):
+            raise _KeyUnusable(message)
+        raise RuntimeError(f"百度千帆图片搜索错误 {message}")
     return _extract_images(payload, query=query)[:limit]
+
+
+def _search_by_query(provider: dict, query: str, limit: int) -> list[dict]:
+    """按单个 query 搜索图片，返回带稳定 candidate_id 的候选。
+
+    支持多 Key：主 Key 额度用尽（免费额度 50 次/账号）时自动切换到备用 Key。
+    错误信息里绝不包含 Key 本身。
+    """
+    global _key_index
+    keys = _candidate_keys(provider)
+    if not keys:
+        raise RuntimeError("百度千帆图片搜索未配置 API Key")
+    query = (query or "").strip()
+    if not query:
+        return []
+    limit = max(1, min(30, int(limit or provider.get("top_k", 30))))
+
+    start = _key_index % len(keys)
+    last_error = None
+    for offset in range(len(keys)):
+        index = (start + offset) % len(keys)
+        try:
+            result = _request_once(provider, keys[index], query, limit)
+        except _KeyUnusable as exc:
+            last_error = exc
+            continue
+        _key_index = index
+        return result
+    raise RuntimeError(
+        f"百度千帆图片搜索所有 Key 均不可用（共 {len(keys)} 个）：{last_error}")
 
 
 def search_images(provider: dict, city: str, location: str, theme: str = "", top_k: int | None = None) -> list[dict]:

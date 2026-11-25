@@ -7,6 +7,7 @@ import {
   PhSidebarSimple, PhUser, PhSignOut, PhSignIn,
 } from '@phosphor-icons/vue'
 import ThemeToggle from './ThemeToggle.vue'
+import SiteFooter from './SiteFooter.vue'
 import logoUrl from '../images/logo.png'
 import { getUsername, isLoggedIn, logout } from '../auth'
 
@@ -83,7 +84,10 @@ function onLogout() {
         </router-link>
       </div>
     </aside>
-    <div class="app-content"><slot /></div>
+    <div class="app-content">
+      <div class="app-page"><slot /></div>
+      <SiteFooter />
+    </div>
   </div>
 </template>
 
@@ -99,8 +103,15 @@ function onLogout() {
 .app-shell.is-collapsed { --sidebar-width: 76px; }
 .app-content {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   margin-left: var(--sidebar-width);
   transition: margin-left var(--sidebar-motion);
+}
+.app-page {
+  flex: 1 0 auto;
+  min-width: 0;
 }
 .app-sidebar {
   position: fixed;

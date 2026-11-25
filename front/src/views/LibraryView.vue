@@ -41,7 +41,7 @@ const tab = ref(route.query.tab === "voices" ? "voices" : "videos"),
   loading = ref(true),
   error = ref(""),
   search = ref(""),
-  history = ref(false);
+  latestOnly = ref(false);
 const renaming = ref(null),
   name = ref(""),
   busy = ref(false),
@@ -61,23 +61,34 @@ const filteredVoices = computed(() =>
       .includes(search.value.toLowerCase()),
   ),
 );
+// 同一镜头（kind + output_key）可能因为「重新生成」而有多条记录：
+// 最新那条是当前版本，其余是历史版本。默认全部展示，历史版本单独打标签区分，
+// 这样重新生成前的视频在素材库里也能看到、能下载对比。
+const latestAssetIds = computed(() => {
+  const newest = new Map();
+  for (const g of groups.value) {
+    for (const a of g.assets) {
+      const key = `${g.project_id}|${a.kind}|${a.output_key}`;
+      const prev = newest.get(key);
+      if (!prev || new Date(a.created_at) > new Date(prev.created_at)) {
+        newest.set(key, a.id);
+      }
+    }
+  }
+  return new Set(newest.values());
+});
+// 计数与渲染共用 items()，保证「视频 N」永远等于实际卡片数。
 const videoCount = computed(() =>
-  groups.value.reduce((sum, g) => sum + g.assets.length, 0),
+  groups.value.reduce((sum, g) => sum + items(g).length, 0),
 );
 function date(v) {
   return new Date(v).toLocaleDateString("zh-CN");
 }
 function items(group) {
-  const seen = new Set();
-  const selected = history.value
-    ? [...group.assets]
-    : group.assets.filter((a) => {
-        const key = `${a.kind}:${a.output_key}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-  return selected.sort(
+  const list = latestOnly.value
+    ? group.assets.filter((a) => latestAssetIds.value.has(a.id))
+    : group.assets;
+  return [...list].sort(
     (a, b) =>
       Number(a.kind === "final_video") - Number(b.kind === "final_video") ||
       (a.metadata.shot_ids?.[0] || 0) - (b.metadata.shot_ids?.[0] || 0) ||
@@ -231,7 +242,7 @@ onBeforeUnmount(() => clearInterval(timer));
             ? "按项目分类整理 · 自动收录成品"
             : "你的专属声音收藏 · 可在所有项目中复用"
         }}<label v-if="tab === 'videos'" class="library-history"
-          ><input v-model="history" type="checkbox" />显示历史版本</label
+          ><input v-model="latestOnly" type="checkbox" />只看当前版本</label
         >
       </div>
       <NInput
@@ -273,7 +284,10 @@ onBeforeUnmount(() => clearInterval(timer));
           <div>
             <PhFolderOpen :size="21" />
             <h2>{{ group.name }}</h2>
-            <span>{{ group.assets.length }} 个视频</span>
+            <span>{{ items(group).length }} 个视频<template
+              v-if="latestOnly && group.assets.length > items(group).length"
+              >（已隐藏 {{ group.assets.length - items(group).length }} 个历史版本）</template
+            ></span>
           </div>
           <NButton
             v-if="!group.project_deleted"
@@ -288,6 +302,7 @@ onBeforeUnmount(() => clearInterval(timer));
             v-for="asset in items(group)"
             :key="asset.id"
             class="collection-card"
+            :class="{ 'is-history': !latestAssetIds.has(asset.id) }"
           >
             <div class="library-video">
               <video
@@ -304,6 +319,11 @@ onBeforeUnmount(() => clearInterval(timer));
               <span class="library-kind">{{
                 asset.kind === "final_video" ? "成片" : "镜头"
               }}</span>
+              <span
+                v-if="!latestAssetIds.has(asset.id)"
+                class="library-kind library-kind-history"
+                >历史版本</span
+              >
             </div>
             <div class="collection-card-body">
               <h3>{{ asset.name }}</h3>
@@ -320,9 +340,11 @@ onBeforeUnmount(() => clearInterval(timer));
               </p>
               <div class="collection-card-actions">
                 <span class="collection-muted">{{
-                  asset.kind === "final_video"
-                    ? "完整旅途，已成片"
-                    : "已保存到素材库"
+                  !latestAssetIds.has(asset.id)
+                    ? "历史版本 · 已被新版本替代"
+                    : asset.kind === "final_video"
+                      ? "完整旅途，已成片"
+                      : "已保存到素材库"
                 }}</span
                 ><NButton
                   size="small"
@@ -577,6 +599,15 @@ onBeforeUnmount(() => clearInterval(timer));
   color: var(--color-primary);
   padding: 3px 8px;
   border-radius: 4px;
+}
+/* 历史版本（重新生成前的旧视频）：徽标移到右上，配色降一档，卡片本身仍可正常播放/下载 */
+.library-kind-history {
+  left: auto;
+  right: 12px;
+  color: var(--color-ink-sub);
+}
+.collection-card.is-history .library-video {
+  opacity: 0.82;
 }
 .library-missing {
   height: 100%;

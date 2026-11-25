@@ -4,11 +4,14 @@
 import base64
 import hashlib
 import io
+import ipaddress
 import json
 import mimetypes
 import os
+import socket
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 
 from PIL import Image
 
@@ -73,13 +76,74 @@ def _validated_image(data: bytes) -> tuple[str, int, int]:
     return extension, width, height
 
 
+# 明确要拒绝的网段：私有/环回/链路本地/保留/组播 + CGNAT（含阿里云元数据 100.100.100.200）。
+_BLOCKED_NETS = [
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("::/128"),
+]
+
+
+def _is_blocked_ip(ip) -> bool:
+    """公网可达才放行；任何私有/保留/链路本地/元数据段都拒绝。"""
+    if not ip.is_global:
+        return True
+    for net in _BLOCKED_NETS:
+        if ip.version == net.version and ip in net:
+            return True
+    return False
+
+
+def _assert_public_url(url: str) -> None:
+    """SSRF 防护：仅允许 http/https、常规端口，且解析后的所有 IP 都必须是公网地址。"""
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https"):
+        raise RuntimeError("参考图只支持 http/https 链接")
+    host = parts.hostname
+    if not host:
+        raise RuntimeError("参考图链接缺少主机名")
+    port = parts.port
+    if port is not None and port not in (80, 443):
+        raise RuntimeError("参考图链接端口不受支持")
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise RuntimeError("无法解析参考图链接的主机") from exc
+    if not infos:
+        raise RuntimeError("无法解析参考图链接的主机")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if _is_blocked_ip(ip):
+            raise RuntimeError("参考图链接指向受限地址")
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """跟随重定向前逐跳重新校验目标地址，防通过 302 绕过 SSRF 校验。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _assert_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download_image(url: str) -> bytes:
+    _assert_public_url(url)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     request = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 TravelGen/1.0",
         "Accept": "image/avif,image/webp,image/png,image/jpeg,image/*",
     })
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
+        with opener.open(request, timeout=45) as response:
             length = response.headers.get("Content-Length")
             if length and int(length) > MAX_IMAGE_BYTES:
                 raise RuntimeError(f"图片超过 {MAX_IMAGE_BYTES // 1024 // 1024}MB 限制")

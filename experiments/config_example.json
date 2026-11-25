@@ -1,5 +1,10 @@
 {
   "_note": "复制为 config.json 并填入真实 key（config.json 已被 gitignore，不会误提交）",
+  "dev": {
+    "require_invite": false,
+    "rate_limit": false,
+    "_note": "本地调试开关（可选）：false=免邀请码注册/关闭登录限流，方便调试。不写这一段或写 true 即为生产严格模式。服务器 config.json 不含 dev 段，且 .env 显式设置 TRAVELGEN_REQUIRE_INVITE=1 / TRAVELGEN_RATE_LIMIT=1 双重保证。"
+  },
   "db": {
     "async_url": "mysql+aiomysql://root:你的MySQL密码@localhost:3306/travelgen?charset=utf8"
   },
@@ -44,7 +49,14 @@
       "api_key": "你的百度千帆APIKey",
       "search_source": "baidu_search_v2",
       "top_k": 30,
-      "note": "百度千帆图片搜索；Key 只放这里，与其他 provider 格式一致"
+      "note": "百度千帆图片搜索。免费额度 50 次/账号，可用 api_key_env_fallbacks 挂多个备用 Key：主 Key 额度耗尽（401/403/429 或 quota 类错误）时自动切到下一个，并在进程内记住切换结果。生产环境建议一律用 api_key_env / api_key_env_fallbacks 指向环境变量，Key 不落配置文件。",
+      "_multi_key_example": {
+        "api_key_env": "TRAVELGEN_BAIDU_API_KEY",
+        "api_key_env_fallbacks": [
+          "TRAVELGEN_BAIDU_API_KEY_2",
+          "TRAVELGEN_BAIDU_API_KEY_3"
+        ]
+      }
     }
   ]
 }

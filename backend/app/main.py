@@ -33,8 +33,28 @@ async def lifespan(app: FastAPI):
     storage.engine.dispose()
 
 
-app = FastAPI(title="TravelGen 生成管线 API", version="0.3.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# CORS 白名单：生产环境通过 TRAVELGEN_CORS_ORIGINS（逗号分隔）覆盖；默认只放行本站与本地开发。
+_default_origins = "https://www.travelgen.cn,http://localhost:5173,http://127.0.0.1:5173"
+_cors_origins = [o.strip() for o in os.environ.get("TRAVELGEN_CORS_ORIGINS", _default_origins).split(",") if o.strip()]
+
+# 生产环境关闭自动文档（避免暴露接口结构）：TRAVELGEN_ENV=production 或 TRAVELGEN_HIDE_DOCS=1
+_hide_docs = os.environ.get("TRAVELGEN_ENV") == "production" or os.environ.get("TRAVELGEN_HIDE_DOCS") == "1"
+
+app = FastAPI(
+    title="TravelGen 生成管线 API",
+    version="0.3.0",
+    lifespan=lifespan,
+    docs_url=None if _hide_docs else "/docs",
+    redoc_url=None,
+    openapi_url=None if _hide_docs else "/openapi.json",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_credentials=False,  # 鉴权走 Authorization 头，不用 cookie，故不放开凭据
+)
 app.include_router(api_router)
 
 # 视频转存 assets/videos/ 静态挂载：真实模式 local_path 可直接被浏览器访问（/assets/videos/xxx.mp4）
