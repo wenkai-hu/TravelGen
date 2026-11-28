@@ -98,7 +98,9 @@ import { PhPlus } from "@phosphor-icons/vue";
   color: var(--color-ink-sub);
   padding: 35px;
 }
-.collection-empty svg {
+/* 只给空状态里那个装饰性大图标上色。必须用子选择器：后代选择器会命中按钮内的 svg，
+   把 primary 按钮的图标也染成主色，叠在同色背景上等于看不见。 */
+.collection-empty > svg {
   color: var(--color-primary);
 }
 .collection-empty h2 {

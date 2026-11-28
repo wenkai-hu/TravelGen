@@ -291,3 +291,82 @@ export async function downloadLibraryAsset(assetId, name) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
+
+// ── 图片素材库（manual 个人上传 / partner 机构图库接入 / qianfan 千帆选中 / system 系统预置）──
+export function getLibraryImages({ source, q } = {}) {
+  const params = new URLSearchParams()
+  if (source && source !== 'all') params.set('source', source)
+  if (q) params.set('q', q)
+  const qs = params.toString()
+  return request(`/api/library/images${qs ? `?${qs}` : ''}`)
+}
+
+// 第一档：手动上传（支持多张，零输入；名称取文件名，地点/描述/标签由 VLM 自动生成）
+export function uploadLibraryImages(files) {
+  const body = new FormData()
+  for (const file of files) body.append('files', file)
+  return request('/api/library/images', {
+    method: 'POST',
+    body,
+    signal: AbortSignal.timeout(300000),
+  })
+}
+
+// 第二档：机构图库接入——传整个文件夹；paths 为相对路径，第一层目录名即景点名
+export function importLibraryImages(files, paths = []) {
+  const body = new FormData()
+  for (const file of files) body.append('files', file)
+  for (const p of paths) body.append('paths', p)
+  return request('/api/library/images/import', {
+    method: 'POST',
+    body,
+    signal: AbortSignal.timeout(600000),
+  })
+}
+
+// 修改描述 / 地点（VLM 认错景点时手动纠正；后端会重算语义向量）
+export const updateLibraryImage = (iid, patch) => request(`/api/library/images/${iid}`, { method: 'PATCH', body: JSON.stringify(patch) })
+// 重新跑 RAG 打标：打标中断/失败时自愈
+export const retagLibraryImage = (iid) => request(`/api/library/images/${iid}/retag`, { method: 'POST' })
+export const deleteLibraryImage = (iid) => request(`/api/library/images/${iid}`, { method: 'DELETE' })
+// 批量删除：系统预置图（全平台共享）删不掉，会在 skipped 里回传，前端据此提示
+export async function deleteLibraryImages(ids) {
+  try {
+    return await request('/api/library/images/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) })
+  } catch (e) {
+    // 老后端没有这个路由时返回 404，直接提示重启，否则用户只会看到「请求失败 (404)」
+    throw e.status === 404 ? new Error('批量删除接口不可用，请重启后端服务后再试') : e
+  }
+}
+
+// 把响应体存成文件：图片库单张 / 批量下载共用一套逻辑
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
+export async function downloadLibraryImage(iid, name) {
+  const res = await fetch(`${API_BASE}/api/library/images/${iid}/download`, { headers: { Authorization: `Bearer ${getToken()}` } })
+  if (!res.ok) throw new Error(res.status === 401 ? '登录已失效，请重新登录' : '下载失败，文件可能已不存在')
+  saveBlob(await res.blob(), name)
+}
+
+// 批量下载：后端把多张图打成一个 zip —— 浏览器不允许一次点击连续触发多个下载
+export async function downloadLibraryImagesArchive(ids, name = '素材库图片.zip') {
+  const res = await fetch(`${API_BASE}/api/library/images/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+    body: JSON.stringify({ ids }),
+    signal: AbortSignal.timeout(180000), // 几十张图打包 + 传输，留足时间
+  })
+  if (!res.ok) {
+    throw new Error(res.status === 401
+      ? '登录已失效，请重新登录'
+      : res.status === 404 ? '没有可打包的图片文件，或后端服务未更新（请重启后端）' : '批量下载失败，请稍后重试')
+  }
+  saveBlob(await res.blob(), name)
+}

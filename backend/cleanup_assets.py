@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""定期清理过期视频/音频资产：删文件 + 硬删记录，回收磁盘。
+"""定期清理过期视频/音频/图片资产：删文件 + 硬删记录，回收磁盘。
 
 安全策略（保守）：
 - 只清理「软删项目」的资产，以及「软删资产」本身，且软删时间超过宽限期才动手；
-- 活跃项目的一切资产一律不动。
+- 活跃项目的一切资产一律不动；
+- 图片素材库只清理「软删的图片」，系统共享图（user_id 为 NULL）不参与软删，
+  个人/机构图库删图后会连物理文件一起回收。
 用法（cron 里已 source .env）：
     python cleanup_assets.py [--days 7]
 """
@@ -18,7 +20,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.core.config import ASSET_ROOT
-from app.db.models import AssetRecord, ProjectRecord, utcnow
+from app.db.models import AssetRecord, ImageRecord, ProjectRecord, utcnow
 from app.db.session import SessionLocal, engine
 
 
@@ -69,9 +71,31 @@ async def main(days: int) -> None:
             await db.delete(r)
             deleted += 1
 
+        # 3) 软删的图片素材库记录（超宽限期）→ 连物理文件一起回收
+        #    注意：一张图片的文件可能被多条记录共用（内容寻址），
+        #    所以要先确认没有其他未删除记录还指向同一 storage_key。
+        image_rows = (
+            await db.execute(select(ImageRecord).where(
+                ImageRecord.deleted_at.isnot(None), ImageRecord.deleted_at < cutoff))
+        ).scalars().all()
+        for r in image_rows:
+            still_used = (
+                await db.execute(
+                    select(ImageRecord.id).where(
+                        ImageRecord.storage_key == r.storage_key,
+                        ImageRecord.deleted_at.is_(None),
+                        ImageRecord.id != r.id,
+                    ).limit(1)
+                )
+            ).scalar()
+            if not still_used:
+                freed += _remove_file(r.storage_key)
+            await db.delete(r)
+            deleted += 1
+
         await db.commit()
 
-    print(f"[cleanup] removed {deleted} asset records, freed {freed // 1024 // 1024} MB")
+    print(f"[cleanup] removed {deleted} records, freed {freed // 1024 // 1024} MB")
 
 
 if __name__ == "__main__":

@@ -12,12 +12,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, or_, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from ..core.config import ASSET_ROOT, db_async_url
-from .models import AssetRecord, ProjectRecord, TaskRecord, User, VoiceRecord, utcnow
+from .models import AssetRecord, ImageRecord, ProjectRecord, TaskRecord, User, VoiceRecord, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -251,6 +251,293 @@ class Library:
                 .where(User.username == username, AssetRecord.id == aid, AssetRecord.deleted_at.is_(None)))
             if asset:
                 return self.asset_path(asset.storage_key), asset.name
+            return None
+
+    # ---- 图片素材库（三档：manual / partner / qianfan）----
+
+    def _public_image(self, row):
+        return {"id": row.id, "source": row.source,
+                "name": row.name, "description": row.description,
+                "tags": list(row.tags or []),
+                "url": "/assets/" + row.storage_key,
+                "available": self.asset_path(row.storage_key).is_file(),
+                "metadata": dict(row.metadata_json or {}),
+                "created_at": iso(row.created_at)}
+
+    def add_image(self, username, *, source, name, storage_key,
+                  metadata=None, tags=None, description=""):
+        """入库一张图片。以 (用户, 内容哈希) 内容寻址，同一张图重复入库幂等。
+
+        返回入库后的公开视图；已软删的同内容图片会被原地恢复。
+        """
+        metadata = dict(metadata or {})
+        sha = metadata.get("sha256") or hashlib.sha256(storage_key.encode()).hexdigest()
+        with Session(self.engine) as db, db.begin():
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            if user_id is None:
+                raise ValueError("图片所属用户不存在")
+            iid = "img_" + hashlib.sha256(f"{user_id}:{sha}".encode()).hexdigest()[:40]
+            image = db.get(ImageRecord, iid)
+            if image is not None:
+                if image.deleted_at:
+                    image.deleted_at = None
+                    image.name = name or image.name
+                    image.source = source
+                    if description:
+                        image.description = description
+                    if tags:
+                        image.tags = list(tags)
+                return self._public_image(image)
+            db.add(ImageRecord(id=iid, user_id=user_id, source=source, name=name or "未命名图片",
+                               description=description, tags=list(tags or []),
+                               storage_key=storage_key, metadata_json=metadata))
+            db.flush()
+            return self._public_image(db.get(ImageRecord, iid))
+
+    def add_system_image(self, *, source="system", name, storage_key,
+                         metadata=None, tags=None, description="", vector=None):
+        """入库/更新一张「系统共享」图片（初始 RAG 图库，user_id=NULL，全平台可见）。
+
+        以内容哈希寻址，重复导入幂等；已存在的记录会原地刷新元数据与向量，
+        便于图库升级后重跑导入脚本覆盖为最新版。
+        """
+        metadata = dict(metadata or {})
+        sha = metadata.get("sha256") or hashlib.sha256(storage_key.encode()).hexdigest()
+        with Session(self.engine) as db, db.begin():
+            iid = "img_" + hashlib.sha256(f"system:{sha}".encode()).hexdigest()[:40]
+            image = db.get(ImageRecord, iid)
+            if image is None:
+                image = ImageRecord(id=iid, user_id=None, source=source, name=name or "未命名图片")
+                db.add(image)
+            # 幂等刷新：图库升级重跑时覆盖为最新元数据
+            image.name = name or image.name
+            image.description = description or ""
+            image.tags = list(tags or [])
+            image.vector = list(vector) if vector else image.vector
+            image.storage_key = storage_key
+            image.metadata_json = metadata
+            image.deleted_at = None
+            db.flush()
+            return self._public_image(image)
+
+    def images_for_retrieval(self, username):
+        """返回用户可召回的全部图片（含两路向量）：个人图 + 系统共享图。"""
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            rows = db.scalars(select(ImageRecord).where(
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+            ).order_by(ImageRecord.created_at.desc(), ImageRecord.id)).all()
+        result = []
+        for row in rows:
+            item = self._public_image(row)
+            item["vector"] = list(row.vector or [])
+            item["visual_vector"] = list(row.visual_vector or [])
+            result.append(item)
+        return result
+
+    def set_image_visual_vector(self, username, iid, vector):
+        """写入图片向量（多模态直接编码画面）。username=None 表示系统图。"""
+        with Session(self.engine) as db, db.begin():
+            image = self._scoped_image(db, username, iid)
+            if not image:
+                return False
+            image.visual_vector = list(vector) if vector else None
+            return True
+
+    def images(self, username, source=None, q=None):
+        """列出用户可见图片（个人图 + 系统共享图）；可按来源过滤、按语义标签关键词检索。"""
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            query = select(ImageRecord).where(
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+            )
+            if source and source != "all":
+                query = query.where(ImageRecord.source == source)
+            rows = db.scalars(query.order_by(ImageRecord.created_at.desc(), ImageRecord.id)).all()
+        result = [self._public_image(row) for row in rows]
+        if q and q.strip():
+            result = [item for item in result if self._image_matches(item, q.strip())]
+        return result
+
+    @staticmethod
+    def _image_matches(image, q):
+        text = " ".join(str(value) for value in (
+            image.get("name", ""), image.get("description", ""),
+            " ".join(image.get("tags") or []),
+            image.get("metadata", {}).get("place_name", ""),
+            image.get("metadata", {}).get("city", ""),
+            image.get("metadata", {}).get("provider", ""),
+            image.get("metadata", {}).get("source_name", ""),
+        )).lower()
+        q = q.lower()
+        return q in text or any(keyword in text for keyword in q.split())
+
+    def _scoped_image(self, db, username, iid):
+        """按 (归属, id) 定位图片。username=None 表示系统共享图库（user_id IS NULL）。
+
+        系统图不属于任何用户，用 join User 永远查不到，所以这里用子查询而非 join。
+        """
+        if username is None:
+            owner = ImageRecord.user_id.is_(None)
+        else:
+            owner = ImageRecord.user_id == select(User.id).where(
+                User.username == username).scalar_subquery()
+        return db.scalar(select(ImageRecord).where(
+            ImageRecord.id == iid, ImageRecord.deleted_at.is_(None), owner))
+
+    def edit_image(self, username, iid, name=None, delete=False,
+                   description=None, metadata_patch=None):
+        """改名 / 改描述 / 改地点。VLM 认错地点时用户可手动纠正 place_name。"""
+        with Session(self.engine) as db, db.begin():
+            image = self._scoped_image(db, username, iid)
+            if not image:
+                return False
+            if delete:
+                image.deleted_at = utcnow()
+                return True
+            if name is not None:
+                image.name = name
+            if description is not None:
+                image.description = description
+            if metadata_patch:
+                merged = dict(image.metadata_json or {})
+                merged.update(metadata_patch)
+                image.metadata_json = merged
+            return True
+
+    def delete_images(self, username, ids):
+        """批量软删除图片，返回 (已删除 id 列表, 被跳过的 id 列表)。
+
+        只删当前账号自己的图：系统共享图（user_id 为 NULL）对所有人可见但谁都不该删；
+        不存在 / 已删除的 id 也进 skipped，前端可以据此提示「N 张未删除」。
+        两个列表都保持入参顺序并去重，方便前端一一对应。
+        """
+        wanted = list(dict.fromkeys(str(i) for i in ids if str(i or "").strip()))
+        if not wanted:
+            return [], []
+        with Session(self.engine) as db, db.begin():
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            if user_id is None:
+                return [], wanted
+            rows = db.scalars(select(ImageRecord).where(
+                ImageRecord.id.in_(wanted),
+                ImageRecord.deleted_at.is_(None),
+                ImageRecord.user_id == user_id,
+            )).all()
+            now = utcnow()
+            for row in rows:
+                row.deleted_at = now
+            deleted = {row.id for row in rows}
+            return ([iid for iid in wanted if iid in deleted],
+                    [iid for iid in wanted if iid not in deleted])
+
+    def set_image_analysis(self, username, iid, tags=None, description=None, metadata_patch=None):
+        """RAG 后台打标完成后回写标签/描述。username=None 时作用于系统共享图。"""
+        with Session(self.engine) as db, db.begin():
+            image = self._scoped_image(db, username, iid)
+            if not image:
+                return False
+            if tags is not None:
+                image.tags = list(tags)
+            if description is not None:
+                image.description = description
+            if metadata_patch:
+                merged = dict(image.metadata_json or {})
+                merged.update(metadata_patch)
+                image.metadata_json = merged
+            return True
+
+    def image(self, username, iid):
+        """按 id 取单张图片的公开视图（含 metadata），用于改完元数据后重算向量。"""
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            row = db.scalar(select(ImageRecord).where(
+                ImageRecord.id == iid,
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+            ))
+            return self._public_image(row) if row else None
+
+    def set_image_vector(self, username, iid, vector):
+        """RAG 索引：把图片语义文本的 embedding 向量回写进记录。username=None 表示系统图。"""
+        with Session(self.engine) as db, db.begin():
+            image = self._scoped_image(db, username, iid)
+            if not image:
+                return False
+            image.vector = list(vector) if vector else None
+            return True
+
+    def find_image_by_sha(self, username, sha):
+        """按内容哈希查找用户可见的图片（个人图或系统共享图）。
+
+        用于避免同一张图被重复入库：例如用户从素材库选中系统图后，
+        归档逻辑不应再给这个用户建一份个人副本。
+        """
+        if not sha:
+            return None
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            row = db.scalar(select(ImageRecord).where(
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+                text("JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.sha256')) = :sha"),
+            ).params(sha=str(sha)))
+            if not row:
+                return None
+            return {"id": row.id, "source": row.source,
+                    "shared": row.user_id is None}
+
+    def reset_stale_image_analysis(self, minutes=30):
+        """把长时间停在 pending 的打标任务标记为 failed，避免界面永远转圈。
+
+        进程重启会丢失后台打标协程，这些图片本该有失败态好让用户点「重新分析」。
+        """
+        from datetime import timedelta
+        cutoff = utcnow() - timedelta(minutes=minutes)
+        with Session(self.engine) as db, db.begin():
+            rows = db.scalars(select(ImageRecord).where(
+                ImageRecord.deleted_at.is_(None),
+                ImageRecord.created_at < cutoff,
+            )).all()
+            fixed = 0
+            for row in rows:
+                meta = dict(row.metadata_json or {})
+                if meta.get("analysis_status") == "pending":
+                    meta["analysis_status"] = "failed"
+                    meta["analysis_error"] = "分析任务中断（服务重启），可重新分析"
+                    row.metadata_json = meta
+                    fixed += 1
+            return fixed
+
+    def image_for_retag(self, username, iid):
+        """取一张待重新打标的图片（含 storage_key），供 /retag 接口使用。"""
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            row = db.scalar(select(ImageRecord).where(
+                ImageRecord.id == iid,
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+            ))
+            if not row:
+                return None
+            return {"id": row.id, "storage_key": row.storage_key,
+                    "keep_place": bool((row.metadata_json or {}).get("place_source")
+                                       in ("folder_name", "user_edited"))}
+
+    def image_for_download(self, username, iid):
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            image = db.scalar(select(ImageRecord).where(
+                ImageRecord.id == iid,
+                ImageRecord.deleted_at.is_(None),
+                or_(ImageRecord.user_id == user_id, ImageRecord.user_id.is_(None)),
+            ))
+            if image:
+                # 名称字段不再对外展示，下载时优先用识别出的地点做文件名，更可读
+                label = str((image.metadata_json or {}).get("place_name") or image.name or "图片")
+                return self.asset_path(image.storage_key), label
             return None
 
     def import_legacy(self, root):

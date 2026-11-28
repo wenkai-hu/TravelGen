@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Pydantic 请求/响应模型。"""
 from .generation import GenerateSegmentsRequest, RegenerateSegmentRequest, RegenerateShotRequest
-from .library import DraftPatch, NamePatch, NewDraft
+from .library import DraftPatch, ImageIds, ImagePatch, NamePatch, NewDraft
 from .project import (
     Asset,
     BriefOutlinePatch,
@@ -31,6 +31,8 @@ __all__ = [
     "RegenerateSegmentRequest",
     "RegenerateShotRequest",
     "DraftPatch",
+    "ImageIds",
+    "ImagePatch",
     "NamePatch",
     "NewDraft",
     "RenderMixRequest",

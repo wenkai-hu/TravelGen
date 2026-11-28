@@ -29,3 +29,7 @@ export const DURATION_RANGE = { min: 15, max: 120, default: 60 }
 
 export const DEFAULT_AUDIENCE = '18-35岁年轻游客'
 export const DEFAULT_STYLE = '大气唯美'
+
+// 配音语种：language 原样注入旁白文案与 Seedance 提示词，预设之外支持自定义任意语种
+export const DEFAULT_LANGUAGE = '中文'
+export const VOICE_LANGUAGES = ['中文', '英语', '日语', '韩语', '法语', '德语', '西班牙语', '泰语', '俄语']

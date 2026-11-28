@@ -103,6 +103,11 @@ def load_image_search_config():
     return load_provider("qianfan_image_search")
 
 
+def load_embedding_config():
+    """返回图片语义向量化 provider（doubao-embedding-vision）；不可用返回 None。"""
+    return load_provider("embedding")
+
+
 class ModelCallError(RuntimeError):
     """可安全展示的模型调用错误，不包含密钥或原始请求/响应。"""
 

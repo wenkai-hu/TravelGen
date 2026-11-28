@@ -28,6 +28,7 @@ class GenerateRequest(BaseModel):
     description: str = ""
     assets: list[Asset] = []
     mode: str = "story"  # "story": 视频 + AI 配音，"quick": 仅视频（无旁白文案与配音）
+    language: str = "中文"  # 配音语种：注入旁白文案与 Seedance 提示词，默认中文，支持任意自定义语种
 
 
 class ConfirmPlanRequest(BaseModel):

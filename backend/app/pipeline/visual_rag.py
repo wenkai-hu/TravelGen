@@ -221,6 +221,14 @@ def cache_candidate(project_id: str, candidate: dict, city: str, location: str) 
             data = f.read(MAX_IMAGE_BYTES + 1)
     elif url.startswith(("http://", "https://")):
         data = _download_image(url)
+    elif url.startswith("/assets/library/images/"):
+        # RAG 从图片素材库召回的候选：图片早已落盘，直接读回本地文件即可，无需再下载。
+        from . import image_index  # 惰性导入，避免 image_index ↔ visual_rag 循环引用
+        path = image_index.library_path_from_url(url)
+        if not path:
+            raise RuntimeError(f"素材库图片已丢失或被清理，请重新选择: {url}")
+        with open(path, "rb") as f:
+            data = f.read(MAX_IMAGE_BYTES + 1)
     elif url.startswith("/"):
         raise RuntimeError(f"上传的参考图已丢失或被清理，请重新上传: {url}")
     else:
@@ -508,18 +516,22 @@ def compile_segment_prompt(project, segment: dict) -> tuple[str, list[str]]:
     if not narration:
         narration = "".join(str(shot.get("narration", "")).strip() for shot in shots)
     request = getattr(project, "request", {})
+    language = (request.get("language") or "中文").strip() or "中文"
+    accent = ("普通话口音" if language in ("中文", "普通话", "国语", "简体中文", "繁体中文")
+              else f"{language}口音")
     lines = [
         f"生成一条完整的{duration_s:g}秒、{request.get('aspect_ratio', '9:16')}、"
         f"{request.get('style', '写实电影感')}风格的文旅短片。",
         "",
         "【声音身份参考】",
         "@音频1只用于参考唯一画外旁白说话人的声音身份。保持其稳定的音色、年龄感、"
-        "音高范围、共鸣位置、咬字习惯和普通话口音，确保与其他Segment听起来是同一个人。",
+        "音高范围、共鸣位置、咬字习惯和" + accent + "，确保与其他Segment听起来是同一个人。",
         "只参考说话人的身份特征，不要复述、改写、续写或引用@音频1中的测试台词。",
         "本段语气和情绪以当前内容为准，不要机械复制测试句的情绪。",
         "",
         "【本段表达要求】",
         f"整体风格为“{request.get('style', '自然真实')}”，自然口语化、不过度播音。"
+        f"旁白语种：{language}；"
         "本段开头先保持约0.3秒静默再开口，不要从第0秒就开始说话；"
         "旁白在距本段结束约0.3秒前完整说完，结尾保留自然静默，不要截断尾音。",
         "",

@@ -92,3 +92,37 @@ class VoiceRecord(Base):
     description: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ImageRecord(Base):
+    """图片素材库：独立于项目的可复用图片。
+
+    source 分四档：
+        manual  用户手动上传
+        partner 摄影/旅游等合作方一键导入
+        qianfan 项目调用千帆选图后自动归档
+        system  平台预置的初始 RAG 图库（全平台共享，user_id 为 NULL）
+    图片本体以内容寻址落盘在 assets/library/images/ 下，数据库只记 storage_key；
+    tags / description 由 VLM 入库分析打标（系统图库直接用自带元数据），
+    vector 为语义文本的 embedding，供 RAG 召回。
+    """
+    __tablename__ = "library_images"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # user_id 为 NULL 表示系统共享图库（不属于任何个人用户，所有账号可召回）
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True, nullable=True)
+    source: Mapped[str] = mapped_column(String(24), index=True)  # manual / partner / qianfan / system
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)  # 语义标签（VLM 打标或系统元数据）
+    # 两路向量，召回时融合打分：
+    # vector        文本向量（名称+描述+标签），反映"这张图被怎么描述"
+    # visual_vector 图片向量（多模态直接编码画面），反映"这张图实际画了什么"
+    # 实测图片向量对画面内容区分度更好（库中没有荷叶时，最高分仅 0.28），
+    # 所以以图片向量为主、文本向量为辅。
+    vector: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    visual_vector: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    storage_key: Mapped[str] = mapped_column(String(500))    # 相对 assets/ 的文件路径
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,6 +27,7 @@ from ..domain import project as P
 from ..pipeline import (
     ark_client,
     composer,
+    image_index,
     kb,
     media_catalog,
     model_client,
@@ -39,6 +42,8 @@ from ..pipeline.demo import parse_script
 from ..pipeline.pipeline import PipelineRunner, _parse_cw
 
 runner = PipelineRunner()
+
+log = logging.getLogger(__name__)
 
 
 # ---- 辅助 ----
@@ -513,6 +518,22 @@ async def _run_reference_search(project: P.Project):
                 unique.append(candidate)
         project.reference_candidates = unique
         _register_user_candidates(project)
+        # RAG 召回：从图片素材库按镜头需求检索最相关的历史图片，作为参考候选注入。
+        # 优先语义向量（embedding + 余弦相似度），不可用时降级关键词；检索不到合适图片
+        # 则不注入；素材库不可用时静默跳过，不影响千帆/手动候选。
+        if P.STORAGE is not None:
+            try:
+                library_images = await asyncio.to_thread(
+                    P.STORAGE.images_for_retrieval, project.username)
+                existing_urls = {c.get("image_url") for c in project.reference_candidates}
+                # 查询规范化 + embedding 都是同步网络请求，放进线程池，避免阻塞事件循环
+                recommended = await asyncio.to_thread(
+                    image_index.recommend_images,
+                    library_images, city, location, shots,
+                    exclude_urls=existing_urls)
+                project.reference_candidates.extend(recommended)
+            except Exception:
+                pass
         if not project.reference_candidates:
             raise RuntimeError("没有搜索到图片候选，请检查百度千帆配置或换一个更具体的景点名称")
         project.status, project.progress = "waiting_reference_confirm", 10
@@ -575,6 +596,8 @@ async def _run_reference_analysis(project: P.Project, selected: list[dict]):
         project.visual_assets = visual_rag.public_visual_assets(project, kb.visual_assets(project.request))
         project.message = f"完成 {len(assets)}/{len(selected)} 张参考图分析，开始生成方案"
         project.dump()
+        # 第三档：用户从千帆搜索结果里选中并确认的图，自动归档进图片素材库（复用已跑好的 VLM 分析打标）。
+        await asyncio.to_thread(_archive_reference_images, project, assets)
     except Exception as e:
         project.status, project.progress = "waiting_reference_confirm", 5
         project.message = f"参考图分析失败，请重新选择｜{type(e).__name__}: {e}"
@@ -586,6 +609,68 @@ async def _run_reference_analysis(project: P.Project, selected: list[dict]):
         project.dump()
     else:
         await _run_copywriting(project)
+
+
+def _archive_reference_images(project: P.Project, assets: list[dict]) -> None:
+    """第三档：把用户从千帆搜索确认的实景参考图归档进图片素材库。
+
+    只归档「外部搜索来的图」：
+    - provider=rag_library / 路径在 /assets/library/ 下的，本来就是从素材库选出来的，
+      再归档会造出一份内容相同的个人副本；
+    - 内容哈希已在库里（系统图库/机构图库已有同一张图）时同样跳过。
+    复用参考图阶段已跑好的 VLM 观察结果打标签，避免二次调用；归档失败不影响项目推进。
+    """
+    if P.STORAGE is None:
+        return
+    for asset in assets:
+        local = asset.get("local_path")
+        if not local or not os.path.isfile(local):
+            continue
+        # 素材库内部图片不再回灌成 qianfan
+        if str(asset.get("provider") or "") == "rag_library":
+            continue
+        if str(asset.get("original_url") or "").startswith("/assets/library/"):
+            continue
+        try:
+            with open(local, "rb") as f:
+                data = f.read(visual_rag.MAX_IMAGE_BYTES + 1)
+            stored = image_index.store_image(data)
+            sha = asset.get("sha256") or stored["sha256"]
+            # 同一张图已在库中（尤其系统/机构共享图）就不再建个人副本
+            if P.STORAGE.find_image_by_sha(project.username, sha):
+                continue
+            analysis = ((asset.get("observation") or {}).get("analysis")) or {}
+            name = (asset.get("title") or asset.get("place_name") or "千帆选图").strip() or "千帆选图"
+            tags = image_index.tags_from_reference_analysis(analysis)
+            description = str(analysis.get("summary", "")).strip()
+            record = P.STORAGE.add_image(
+                project.username, source="qianfan", name=name,
+                storage_key=stored["storage_key"],
+                metadata={
+                    "sha256": sha,
+                    "width": asset.get("width"), "height": asset.get("height"),
+                    "place_name": asset.get("place_name"), "city": asset.get("city"),
+                    "provider": asset.get("provider", "qianfan_image_search"),
+                    "source_page_url": asset.get("source_page_url", ""),
+                    "analysis_status": "completed",
+                },
+                tags=tags,
+                description=description)
+            # 同步补向量：文本向量 + 画面向量，归档后即可被下一次创作的 RAG 召回命中
+            try:
+                vector = image_index.embed_image(record)
+                P.STORAGE.set_image_vector(project.username, record["id"], vector)
+            except Exception as exc:
+                log.warning("千帆归档补文本向量失败 %s: %s", record["id"], exc)
+            try:
+                visual = image_index.embed_visual(str(local))
+                P.STORAGE.set_image_visual_vector(project.username, record["id"], visual)
+            except Exception as exc:
+                log.warning("千帆归档补画面向量失败 %s: %s", record["id"], exc)
+        except Exception as exc:
+            # 归档失败（文件丢失/入库异常）绝不影响项目继续推进，但要留痕便于排查
+            log.warning("千帆选图归档失败 %s: %s", local, exc)
+            continue
 
 
 async def _run_copywriting(project: P.Project):

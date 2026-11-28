@@ -481,6 +481,7 @@ watch(pid, (nextPid, oldPid) => {
                 </button>
               </div>
               <div v-if="c.provider === 'user'" class="user-tag">我的图</div>
+              <div v-else-if="c.provider === 'rag_library'" class="rag-tag">RAG 推荐</div>
             </article>
 
             <!-- 手动上传卡片，跟在本镜头返回图后面 -->
@@ -873,6 +874,9 @@ watch(pid, (nextPid, oldPid) => {
 }
 .image-card {
   min-width: 0;
+  /* 角标（我的图 / RAG 推荐）是 .image-wrap 的兄弟节点，用 absolute 定位，
+     必须以卡片自身为参照系，否则会相对更外层元素定位、跑到页面上乱飘 */
+  position: relative;
   overflow: hidden;
   border: 2px solid transparent;
   border-radius: 13px;
@@ -983,6 +987,21 @@ watch(pid, (nextPid, oldPid) => {
   background: rgba(0, 0, 0, 0.5);
   color: #fff;
   font-size: 11px;
+}
+/* RAG 从素材库召回的推荐图：左上角角标，和「我的图 / 千帆」区分开 */
+.rag-tag {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 2;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: linear-gradient(110deg, var(--color-primary), var(--color-gold));
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px var(--shadow-primary);
 }
 
 .upload-tile {

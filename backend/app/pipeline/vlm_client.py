@@ -83,8 +83,11 @@ def _extract_json(text: str) -> dict:
     return data
 
 
-def analyze_image(provider: dict, image_path: str) -> dict:
-    """分析一张本地图片，返回 analysis + 模型与用量元数据。"""
+def analyze_image(provider: dict, image_path: str, prompt: str | None = None) -> dict:
+    """分析一张本地图片，返回 analysis + 模型与用量元数据。
+
+    prompt 缺省用实景参考图观察提示词；图片素材库等其它场景可传入自定义提示词。
+    """
     if not provider or not provider.get("api_key"):
         raise RuntimeError("VLM provider 未配置 API Key")
     body = {
@@ -92,7 +95,7 @@ def analyze_image(provider: dict, image_path: str) -> dict:
         "messages": [{
             "role": "user",
             "content": [
-                {"type": "text", "text": VISUAL_OBSERVATION_PROMPT},
+                {"type": "text", "text": prompt or VISUAL_OBSERVATION_PROMPT},
                 {"type": "image_url", "image_url": {
                     "url": _data_uri(image_path),
                     "detail": provider.get("detail", "high"),

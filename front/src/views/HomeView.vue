@@ -25,6 +25,7 @@ import {
   PhSparkle,
   PhTelevision,
   PhTimer,
+  PhTranslate,
   PhUsersThree,
 } from "@phosphor-icons/vue";
 import CraftSlot from "../components/CraftSlot.vue";
@@ -35,11 +36,13 @@ import { isLoggedIn, logout as clearSession } from "../auth";
 import {
   ASPECT_RATIOS,
   DEFAULT_AUDIENCE,
+  DEFAULT_LANGUAGE,
   DEFAULT_STYLE,
   DURATION_RANGE,
   RESOLUTIONS,
   SCENE_TYPES,
   VIDEO_MODELS,
+  VOICE_LANGUAGES,
 } from "../constants";
 
 const message = useMessage();
@@ -59,6 +62,7 @@ const form = reactive({
   video_model: "seedance-2.5",
   description: "",
   mode: "story",
+  language: DEFAULT_LANGUAGE,
 });
 const inputDraft = useInputDraft(form, message);
 
@@ -82,8 +86,10 @@ const STYLE_PRESETS = [
 const scenePop = ref(false);
 const audiencePop = ref(false);
 const stylePop = ref(false);
+const langPop = ref(false);
 const customAudience = ref("");
 const customStyle = ref("");
+const customLang = ref("");
 
 // ── 九宫格键盘导航：↑↓←→ 跨格，光标/组内贴边才出格 ──
 const benchRef = ref(null);
@@ -169,7 +175,7 @@ function onGridKey(e) {
   if (!next) return;
 
   e.preventDefault();
-  scenePop.value = audiencePop.value = stylePop.value = false;
+  scenePop.value = audiencePop.value = stylePop.value = langPop.value = false;
   next.focus();
   if (next.setSelectionRange) {
     try {
@@ -189,11 +195,17 @@ const EXTRA_PANES = [
   { key: "description", label: "补充说明（可选）", icon: PhNotePencil },
   { key: "mode", label: "创作模式", icon: PhPuzzlePiece },
   { key: "video_model", label: "模型选择", icon: PhGear },
+  { key: "language", label: "配音语种", icon: PhTranslate },
 ];
 const extraIndex = ref(0);
 const extra = computed(() => EXTRA_PANES[extraIndex.value]);
 const extraFilled = computed(() => {
-  if (extra.value.key === "video_model" || extra.value.key === "mode") return true; // 有默认值，恒为已填
+  if (
+    extra.value.key === "video_model" ||
+    extra.value.key === "mode" ||
+    extra.value.key === "language"
+  )
+    return true; // 有默认值，恒为已填
   return !!form.description.trim();
 });
 
@@ -242,6 +254,14 @@ function applyCustom(key) {
   else stylePop.value = false;
 }
 
+function applyCustomLang() {
+  const v = customLang.value.trim();
+  if (!v) return;
+  form.language = v;
+  customLang.value = "";
+  langPop.value = false;
+}
+
 async function onSubmit() {
   if (!requiredOk.value) {
     message.warning("工作台上还缺材料：城市 / 地点 / 主题 / 场景类型");
@@ -264,6 +284,7 @@ async function onSubmit() {
       description: form.description.trim(),
       video_model: form.video_model,
       mode: form.mode,
+      language: form.language.trim() || DEFAULT_LANGUAGE,
       // 参考图不在这里传：改到创建之后的选图页上传，好和搜到的图一起排序
     };
     await inputDraft.flush();
@@ -662,6 +683,45 @@ async function onSubmit() {
                   {{ m }}
                 </button>
               </div>
+            </template>
+            <template v-else-if="extra.key === 'language'">
+              <NPopover
+                v-model:show="langPop"
+                trigger="click"
+                placement="bottom"
+                :width="280"
+                style="width: 100%"
+              >
+                <template #trigger>
+                  <button type="button" class="pick-box">
+                    {{ form.language }}
+                  </button>
+                </template>
+                <div class="chip-picker">
+                  <button
+                    v-for="lang in VOICE_LANGUAGES"
+                    :key="lang"
+                    type="button"
+                    class="chip"
+                    :class="{ on: form.language === lang }"
+                    @click="
+                      form.language = lang;
+                      langPop = false;
+                    "
+                  >
+                    {{ lang }}
+                  </button>
+                  <div class="custom-row">
+                    <NInput
+                      v-model:value="customLang"
+                      size="small"
+                      placeholder="自定义语种…"
+                      @keyup.enter="applyCustomLang"
+                    />
+                    <NButton size="small" @click="applyCustomLang">放入</NButton>
+                  </div>
+                </div>
+              </NPopover>
             </template>
           </CraftSlot>
           <div class="extra-side">

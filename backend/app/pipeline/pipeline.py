@@ -575,11 +575,20 @@ class PipelineRunner:
                 "shot_wishlist": data.get("shot_wishlist") or []}
 
     async def _copywriting(self, task):
-        req = task.request
+        req = dict(task.request)
+        req.setdefault("language", "中文")
+        language = (req.get("language") or "中文").strip() or "中文"
         knowledge = knowledge_text(req)
+        is_cn = is_chinese_language(language)
+
+        def budget_hint(duration_s):
+            if is_cn:
+                return f"旁白≤{narration_budget(duration_s)}字"
+            return "旁白按自然语速，勿超时"
+
         planning = "\n".join(
             f"{i+1}. {o.get('section', '')}｜{o.get('title', '')}"
-            f"（{o.get('duration_s', '')}s，旁白≤{narration_budget(o.get('duration_s'))}字）："
+            f"（{o.get('duration_s', '')}s，{budget_hint(o.get('duration_s', ''))}）："
             f"{o.get('content', '')}｜地点ID：{o.get('place_id', '')}｜"
             f"视觉目标：{o.get('visual_targets', [])}｜证据图片：{o.get('evidence_asset_ids', [])}"
             for i, o in enumerate(task.planning.get("outline", []))) \
@@ -608,7 +617,7 @@ class PipelineRunner:
             if not cw["paragraphs"]:
                 last_errors = ["Copywriting 输出格式无法解析"]
             else:
-                last_errors = (narration_length_errors(cw["paragraphs"])
+                last_errors = (narration_length_errors(cw["paragraphs"], language)
                                + narration_style_errors(cw["paragraphs"]))
                 if not last_errors:
                     return cw, parse_script(cw)
@@ -845,6 +854,14 @@ def _extract_titles(text):
 NARRATION_CHARS_PER_SEC = 3.5  # 自然语速约 3.2–4.2 字/秒；留出每段约 0.6s 首尾静默余量
 
 
+def is_chinese_language(language: str) -> bool:
+    """中文类语种按“字/秒”限长；其余语种按自然语速，跳过字数硬校验。"""
+    return (language or "").strip() in (
+        "", "中文", "普通话", "国语", "简体中文", "繁体中文",
+        "粤语", "闽南语", "客家话",
+    )
+
+
 def narration_budget(duration_s) -> int:
     """一段旁白的字符上限（含标点）；秒数非法返回 0（不限制）。"""
     try:
@@ -854,7 +871,9 @@ def narration_budget(duration_s) -> int:
     return int(seconds * NARRATION_CHARS_PER_SEC) if seconds > 0 else 0
 
 
-def narration_length_errors(paragraphs: list[dict]) -> list[str]:
+def narration_length_errors(paragraphs: list[dict], language: str = "") -> list[str]:
+    if not is_chinese_language(language):
+        return []
     errors = []
     for p in paragraphs:
         limit = narration_budget(p.get("duration_s"))
