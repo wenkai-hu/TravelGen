@@ -12,6 +12,7 @@ import {
   getAgentMedia,
   getAgentVoiceCandidates,
   getProject,
+  refreshBgmRecommendations,
   saveAgentSession,
   streamAgentBrief,
   streamAgentCopywriting,
@@ -27,6 +28,8 @@ import {
 } from "../api";
 
 const STORAGE_KEY = "travelgen.agent.session.v1";
+// 上一次成功落库的那份快照的指纹：刷新后如果本地现场没变，就不用再写一次后端。
+const SYNCED_KEY = "travelgen.agent.synced.v1";
 const STORAGE_VERSION = 1;
 // sessionStorage 配额约 5MB（按字符折算），留足余量；超限就放弃持久化，
 // 只保留内存态，避免 setItem 抛错把调试流程打断。
@@ -101,11 +104,48 @@ function sessionPayload() {
   };
 }
 
+// 和后端对齐过的最后一份快照（只用于判断「要不要写回去」）。
+// 打开一条历史会话时，前端会把快照抹平回填（running/editing 归零、补默认字段），
+// 深度监听随后会触发一次保存 —— 内容其实一点没变，不该再 POST 一遍。
+// 不记这份基准，就会出现「只是点开看一眼，后端 updated_at 变『刚刚』、列表跳位」。
+let syncedSnapshot = "";
+
+function payloadKey(payload) {
+  try {
+    return JSON.stringify(payload);
+  } catch {
+    return "";
+  }
+}
+
+// 打开会话后把当前状态记为「已对齐」：接下来的自动保存只要内容没变就不发请求。
+// 这份状态本来就是从后端读来的，记上指纹后刷新也不会再补写一次。
+function markSessionSynced() {
+  syncedSnapshot = payloadKey(sessionPayload());
+  if (!syncedSnapshot) return;
+  try {
+    sessionStorage.setItem(SYNCED_KEY, syncedSnapshot);
+  } catch {
+    /* 隐私模式等场景忽略 */
+  }
+}
+
 // 把当前会话同步到后端。会话历史是增强能力：失败静默，绝不影响正在进行的流式对话。
 async function pushToBackend() {
   if (!sessionId.value || typeof window === "undefined") return;
+  const payload = sessionPayload();
+  const key = payloadKey(payload);
+  if (key && key === syncedSnapshot) return;
   try {
-    await saveAgentSession(sessionId.value, sessionPayload());
+    await saveAgentSession(sessionId.value, payload);
+    if (key) {
+      syncedSnapshot = key;
+      try {
+        sessionStorage.setItem(SYNCED_KEY, key);
+      } catch {
+        /* 配额溢出 / 被禁用：指纹记不住就退化成每次多写一次 */
+      }
+    }
   } catch {
     /* 未登录/断网/后端旧版本都忽略；页面与登录态各自处理自己的善后 */
   }
@@ -160,6 +200,10 @@ export function applyMedia(m, data) {
     _explicit_none: prev
       ? prev._explicit_none
       : musicStatus === "explicit_none" || !data.current_bgm_id,
+    // AI 选曲建议（工作台「AI 选曲方向」）：请求后轮询刷新会带上
+    _music_recommendation_status: data.music_recommendation_status || "none",
+    _music_recommendation: data.music_recommendation || null,
+    _music_recommendation_warning: data.music_recommendation_warning || "",
   };
   // 之前选的音色被删掉了：退回项目当前音色 / 第一条预设，避免确认时提交空选择。
   if (!m.media._voice_id) {
@@ -709,6 +753,32 @@ export async function uploadOwnVoice(m, file) {
   }
 }
 
+// AI 选曲建议（对齐工作台「AI 选曲方向」）：请求后轮询媒体卡直到建议就绪。
+export async function requestBgmRecommendation(m) {
+  if (!projectId.value || !m?.media) return;
+  if (m.media._music_recommendation_status === "recommending") return;
+  m.media._music_recommendation_status = "recommending";
+  m.media._music_recommendation = null;
+  m.media._music_recommendation_warning = "";
+  try {
+    await refreshBgmRecommendations(projectId.value);
+    for (let i = 0; i < 24; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const data = await getAgentMedia(projectId.value);
+      const status = data.music_recommendation_status || "none";
+      if (status === "ready" || status === "failed") {
+        applyMedia(m, data);
+        return;
+      }
+    }
+    m.media._music_recommendation_status = "failed";
+    m.media._music_recommendation_warning = "选曲建议超时，请稍后重试";
+  } catch (e) {
+    m.media._music_recommendation_status = "failed";
+    m.media._music_recommendation_warning = e.message || "选曲建议生成失败";
+  }
+}
+
 // 逐镜头生成结果（来自 GET 项目）：刷新后也能把「哪条镜头失败、为什么」补回来。
 export function segmentResultsFromProject(project) {
   const segments = project?.storyboard?.segments || [];
@@ -828,16 +898,22 @@ export async function startRender() {
   );
 }
 
+// 会话里是否已经有这类卡片。不能只看最后一条：后面再聊几句、或者确认后再补一条
+// assistant 消息，那张卡就不在末尾了 —— 只认末尾会把「这一步早就完成了」误判成
+// 「缺卡」，于是每打开一次会话就把上一步重新跑一遍（还顺手改了会话内容）。
+function hasAssistantCard(kind) {
+  return messages.value.some((m) => m.role === "assistant" && m[kind]);
+}
+
 // 刷新/切页回来后接着当前步骤：按 step 重新拉取对应卡片（后端幂等）。
+// 只有整条会话里都找不到那张卡（真的断在半路）时，才重跑这一步。
 export async function resumeReferencesIfNeeded() {
   if (!projectId.value || step.value < 2 || sending.value) return;
-  const last = messages.value[messages.value.length - 1];
-  const lastIsAssistant = last && last.role === "assistant";
-  if (step.value === 2 && !lastIsAssistant?.plan) {
+  if (step.value === 2 && !hasAssistantCard("plan")) {
     await startReferences(projectId.value);
     return;
   }
-  if (step.value === 3 && !lastIsAssistant?.references) {
+  if (step.value === 3 && !hasAssistantCard("references")) {
     const assistant = makeAssistant();
     messages.value.push(assistant);
     // 补拉的是「实景参考图」这张卡：加载态挂在触发它的骨架卡上
@@ -848,7 +924,7 @@ export async function resumeReferencesIfNeeded() {
     );
     return;
   }
-  if (step.value === 4 && !lastIsAssistant?.copywriting) {
+  if (step.value === 4 && !hasAssistantCard("copywriting")) {
     const assistant = makeAssistant();
     messages.value.push(assistant);
     // 补拉的是「旁白文案」这张卡：加载态挂在触发它的选图卡上
@@ -880,6 +956,7 @@ export function resetSession({ force = false } = {}) {
   voiceUploadBusy.value = false;
   // 新会话 = 一条新记录：旧会话已在 saveNow 里落库，这里换 id 才不会继续往旧记录里追加。
   sessionId.value = newSessionId();
+  syncedSnapshot = "";
   clearStored();
 }
 
@@ -907,8 +984,11 @@ export function loadSessionSnapshot(session) {
   pendingAction.value = "";
   customVoiceBusy.value = false;
   voiceUploadBusy.value = false;
-  // 立刻存一份：把 sessionId 记进 sessionStorage，刷新后还是这条会话
-  saveNow();
+  // 只落本地：快照本来就是从后端读来的，打开一条会话不该反手写回去
+  //（写回去会把 updated_at 顶成「刚刚」，侧边栏按更新时间倒序就会跳来跳去）。
+  persistLocal();
+  // 记下「已对齐」的基准：深度监听随后的自动保存只要内容没变就不发请求。
+  markSessionSynced();
 }
 
 /* ────────────────────────── 持久化（sessionStorage） ────────────────────────── */
@@ -930,12 +1010,14 @@ function snapshot() {
 function clearStored() {
   try {
     sessionStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(SYNCED_KEY);
   } catch {
     /* 隐私模式等场景忽略 */
   }
 }
 
-function saveNow() {
+// 只写本地（sessionStorage）：打开历史会话时用，不产生任何后端写入。
+function persistLocal() {
   if (typeof window === "undefined") return;
   // 空会话不留快照：否则「新会话」之后 sessionStorage 里会留一份空壳，
   // 下次进来虽然也是空的，但排查问题时容易误判成「有历史」。
@@ -958,6 +1040,10 @@ function saveNow() {
   } catch {
     /* 配额溢出 / 被禁用：内存态照常工作 */
   }
+}
+
+function saveNow() {
+  persistLocal();
   // 会话历史落库（防抖后）：与 sessionStorage 同源、同节奏，失败静默。
   pushToBackend();
 }
@@ -1027,8 +1113,16 @@ hydrate();
 
 // 页面加载后补一次后端同步：beforeunload 里的 fire-and-forget 可能没发出去，
 // 这里用 sessionStorage 恢复出来的现场把会话记录对齐到后端（幂等，失败静默）。
+// 上次成功落库的内容和恢复出来的一模一样时就不用再写：刷新页面不算一次「新活动」。
 if (typeof window !== "undefined" && sessionId.value) {
-  pushToBackend();
+  const key = payloadKey(sessionPayload());
+  let synced = "";
+  try {
+    synced = sessionStorage.getItem(SYNCED_KEY) || "";
+  } catch {
+    /* 隐私模式等场景：当作没同步过，照常补一次 */
+  }
+  if (!key || key !== synced) pushToBackend();
 }
 
 watch([messages, draft, inputText, pickedModel], scheduleSave, { deep: true });

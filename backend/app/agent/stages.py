@@ -19,16 +19,43 @@ from ..domain import project as P
 from ..pipeline import media_catalog, model_client, segment_planner
 from ..pipeline.demo import parse_script
 from ..pipeline.pipeline import _parse_cw
+from ..pipeline.validate import clean_copywriting_text, clean_hashtags, clean_titles
 from ..services import workflow
 
-NARRATOR_SYSTEM = "你是文旅短视频创作助手，语气自然、简洁，每次只说 1-2 句，不要罗列清单。"
+NARRATOR_SYSTEM = (
+    "你是文旅短视频创作助手，正在向用户汇报进度。"
+    "用一句不超过 40 字的话，第一人称说明你刚刚完成的事，并提示用户接下来确认哪里。"
+    "材料都已经在界面上生成好了，直接请用户查看即可。"
+)
+
+# 解说只负责「交代刚完成的事」。模型偶发把自己当成提问方（"我这边还没收到那 4 段大纲"），
+# 这类输出和下方卡片直接矛盾，用户会以为流程坏了。宁可朴素也不要自相矛盾：
+# 一旦命中这些特征，直接回退到固定话术。
+_NARRATION_BAD_PHRASES = (
+    "还没收到", "没收到", "等我收到", "麻烦先发", "请先发", "先发我看", "发我看",
+    "麻烦提供", "请提供", "请补充", "还没给", "麻烦给",
+)
+_NARRATION_MAX_CHARS = 80
+
+
+def narration_ok(text: str) -> bool:
+    """解说是否可信：非空、够短（一两句）、没有向用户索要材料。"""
+    text = (text or "").strip()
+    if not text or len(text) > _NARRATION_MAX_CHARS:
+        return False
+    return not any(phrase in text for phrase in _NARRATION_BAD_PHRASES)
 
 
 async def _narrate(provider, prompt: str, fallback: str):
+    """生成一小段解说；模型输出不可靠时回退到固定话术。
+
+    先缓冲再一次性发出：这些解说只有一两句，缓冲不会明显拖慢，但能保证不会把
+    一段和下方卡片矛盾的半截话推给用户（流式发出去就收不回来了）。
+    """
     if provider is None:
         yield fallback
         return
-    emitted = False
+    chunks: list[str] = []
     try:
         async for kind, text in model_client.call_model_stream(
             provider,
@@ -36,12 +63,11 @@ async def _narrate(provider, prompt: str, fallback: str):
              {"role": "user", "content": prompt}],
         ):
             if kind == "content" and text:
-                emitted = True
-                yield text
+                chunks.append(text)
     except Exception:  # noqa: BLE001
-        pass
-    if not emitted:
-        yield fallback
+        chunks = []
+    text = "".join(chunks).strip()
+    yield text if narration_ok(text) else fallback
 
 
 async def _run_with_heartbeat(coro, label: str, note: dict | None = None,
@@ -68,8 +94,9 @@ async def _run_with_heartbeat(coro, label: str, note: dict | None = None,
 def _copywriting_payload(project) -> dict:
     cw = project.copywriting or {}
     return {
+        # text 由 copywriting_text 现算并顺带清洗（历史脏数据自愈）
         "text": project.copywriting_text,
-        "titles": cw.get("titles") or [],
+        "titles": clean_titles(cw.get("titles") or []),
         "paragraphs": cw.get("paragraphs") or [],
     }
 
@@ -177,6 +204,12 @@ def media_payload(project) -> dict:
     voice = project.voice or {}
     music = project.music or {}
     selected = voice.get("status") == "selected"
+    recommendation = music.get("recommendation") or None
+    if isinstance(recommendation, dict):
+        # 建议里可能有本机路径等内部字段，只透出前端展示需要的纯文本字段
+        recommendation = {k: v for k, v in recommendation.items()
+                          if k in {"style", "tempo", "instruments", "mood", "reason",
+                                   "search_keywords", "example_tracks"}}
     return {
         "voices": voices,
         "bgm": bgm,
@@ -187,6 +220,10 @@ def media_payload(project) -> dict:
         "current_voice": _public_voice(voice) if selected else None,
         "current_music_status": music.get("status", "none"),
         "current_bgm_id": (music.get("selected") or {}).get("bgm_id", ""),
+        # AI 选曲建议：工作台有「AI 选曲方向」，agent 卡同样透出
+        "music_recommendation_status": music.get("recommendation_status", "none"),
+        "music_recommendation": recommendation,
+        "music_recommendation_warning": music.get("warning") or "",
     }
 
 
@@ -242,15 +279,16 @@ async def run_copywriting_confirm(project, provider, text: str):
 def _apply_copywriting(project, text: str):
     """把用户确认的文案写回项目（镜像 storyboard.confirm_plan 的逻辑）。"""
     text = (text or "").strip()
-    cw = _parse_cw(text)
+    cw = _parse_cw(text, project.request.get("duration_s"))
     if not cw["paragraphs"]:
         cw = {"titles": cw["titles"], "hashtags": cw["hashtags"],
               "paragraphs": [{"idx": 1, "text": text,
                               "duration_s": project.request.get("duration_s", 60)}]}
+    # 兜底沿用旧标题/标签时必须清洗：历史脏数据里它们也带 JSON 尾巴
     if cw["titles"] == ["无标题"] and (project.copywriting or {}).get("titles"):
-        cw["titles"] = project.copywriting["titles"]
+        cw["titles"] = clean_titles(project.copywriting["titles"]) or cw["titles"]
     if not cw["hashtags"] and (project.copywriting or {}).get("hashtags"):
-        cw["hashtags"] = project.copywriting["hashtags"]
+        cw["hashtags"] = clean_hashtags(project.copywriting["hashtags"])
     project.copywriting = cw
     project.script = parse_script(cw)
     project.plan_version += 1

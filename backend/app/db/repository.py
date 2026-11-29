@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,28 @@ def timestamp(value):
 
 def iso(value):
     return value.replace(tzinfo=timezone.utc).isoformat() if value else None
+
+
+# 会话快照里只影响界面、不属于「内容」的瞬时字段：卡片是否展开、正在流式、
+# 行内编辑态、阶段秒数的起点。前端打开会话时会把这些抹平成初始值再回填，
+# 比较快照内容时忽略掉它们，否则「只是点开看一眼」也会被当成一次新的活动。
+_SESSION_TRANSIENT_KEYS = {"running", "editing", "editBuf", "open", "startedAt"}
+
+
+def _session_content_key(data):
+    """把会话快照压成可比较的字符串（忽略瞬时字段，键顺序无关）。"""
+    def clean(value):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()
+                    if k not in _SESSION_TRANSIENT_KEYS}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    try:
+        return json.dumps(clean(data or {}), ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):  # 非 JSON 值：退化成不可比较，按「有变化」处理
+        return repr(data)
 
 
 class Library:
@@ -283,23 +306,37 @@ class Library:
 
         标题只在用户没手动改过时跟随前端自动生成（title_locked=False）；
         重命名过的会话保持用户设定的名字，前端继续对话也不会被覆盖。
+
+        updated_at 只在内容真的变了才往前走 —— 前端打开一条历史会话时会先把
+        快照回填/落本地，不该因此把这条记录顶到列表最前面（列表按 updated_at
+        倒序，一打开就跳到顶部、时间显示「刚刚」，看起来像被误触发了上一步）。
         """
         with Session(self.engine) as db, db.begin():
             user_id = db.scalar(select(User.id).where(User.username == username))
             if user_id is None:
                 raise ValueError("会话所属用户不存在")
             row = db.get(AgentSessionRecord, sid)
-            if row is None:
+            created = row is None
+            if created:
                 row = AgentSessionRecord(id=sid, user_id=user_id, created_at=utcnow())
                 db.add(row)
             if row.user_id != user_id:
                 raise ValueError("会话不属于当前用户")
-            if title and not row.title_locked:
-                row.title = title
+            new_title = title if (title and not row.title_locked) else row.title
+            new_project = project_id or row.project_id
+            content_changed = (
+                created
+                or row.title != new_title
+                or row.status != status
+                or row.project_id != new_project
+                or _session_content_key(row.data) != _session_content_key(data)
+            )
+            row.title = new_title
             row.status = status
-            row.project_id = project_id or row.project_id
+            row.project_id = new_project
             row.data = dict(data or {})
-            row.updated_at = utcnow()
+            if content_changed:
+                row.updated_at = utcnow()
             db.flush()
             return self._public_session(row)
 

@@ -17,34 +17,12 @@ from __future__ import annotations
 import asyncio
 import time
 
-from ..pipeline import model_client
 from ..schemas import BriefPatch
 from ..services import workflow
-from .stages import _copywriting_payload
+from .stages import _copywriting_payload, _narrate
 
-MAX_PER_SHOT = 4
-NARRATOR_SYSTEM = "你是文旅短视频创作助手，语气自然、简洁，每次只说 1-2 句，不要罗列清单。"
-
-
-async def _narrate(provider, prompt: str, fallback: str):
-    """用模型生成一小段解说（流式）；无模型或失败时回退固定话术。"""
-    if provider is None:
-        yield fallback
-        return
-    emitted = False
-    try:
-        async for kind, text in model_client.call_model_stream(
-            provider,
-            [{"role": "system", "content": NARRATOR_SYSTEM},
-             {"role": "user", "content": prompt}],
-        ):
-            if kind == "content" and text:
-                emitted = True
-                yield text
-    except Exception:  # noqa: BLE001
-        pass
-    if not emitted:
-        yield fallback
+# 解说（_narrate）已统一收敛在 stages.py：带「禁止向用户索要材料」的校验与回退，
+# 这里不再维护第二份实现，避免两处文案规则漂移。
 
 
 def _shot_line(shot: dict) -> str:
@@ -75,7 +53,13 @@ async def _run_with_heartbeat(coro, label: str, note: dict | None = None,
 
 
 def _group_candidates(project) -> list[dict]:
-    """把候选图按镜头分组：每个镜头优先取带该 shot_index 的，没有则退回通用候选。"""
+    """把候选图按镜头分组：每个镜头取带该 shot_index 的全部候选，没有则退回通用候选。
+
+    和工作台 ReferenceSelectView 保持一致 —— 那边的分组是
+    ``candidates.filter(c => c.shot_index === shot.shot_index)``，不截断。
+    这里曾经限制成每镜头 4 张，导致千帆搜到的图把素材库 RAG 召回的图挤掉
+    （RAG 候选追加在候选列表末尾），用户根本看不到、也就选不到。
+    """
     shots = (project.planning or {}).get("shot_wishlist") or []
     candidates = project.reference_candidates or []
     generic = [c for c in candidates if c.get("shot_index") is None]
@@ -93,11 +77,15 @@ def _group_candidates(project) -> list[dict]:
             "line": _shot_line(shot),
             "candidates": [
                 {"candidate_id": c.get("candidate_id"),
-                 # VLM 筛选时已把图下载到本地缓存，优先用它（千帆原图有防盗链）
+                 # VLM 筛选时已把图下载到本地缓存，优先用它（千帆原图有防盗链）；
+                 # 素材库 RAG 召回的候选本来就是 /assets/library/images/ 本地静态路径。
                  "image_url": c.get("cached_url") or c.get("image_url"),
                  "title": c.get("title") or "实景图片",
-                 "source_page_url": c.get("source_page_url", "")}
-                for c in picked[:MAX_PER_SHOT]
+                 "source_page_url": c.get("source_page_url", ""),
+                 # 来源：qianfan_image_search=网上实景图 / rag_library=图片素材库召回
+                 # / user=用户自己上传。前端据此给素材库图加角标。
+                 "provider": c.get("provider", "")}
+                for c in picked
             ],
         })
     return groups
@@ -143,10 +131,10 @@ async def run_plan_agent(project, provider):
 
     async for text in _narrate(
         provider,
-        f"用户要做《{req.get('theme', '宣传片')}》，{req.get('city', '')}{req.get('location', '')}，"
-        f"时长 {req.get('duration_s', 0)} 秒。接下来要先给出内容骨架（大纲+镜头需求），"
-        "等用户确认后再找实景图。用一句话说明你要先给他看骨架。",
-        "我先把这条片子的内容骨架搭出来——大纲、每个镜头要拍什么，你看一下要不要改。",
+        f"你刚替用户把《{req.get('theme', '宣传片')}》（{req.get('city', '')}{req.get('location', '')}，"
+        f"时长 {req.get('duration_s', 0)} 秒）的内容骨架生成好了，马上就要展示给他。"
+        "用一句话告诉他：骨架已经出来了，请他过一眼要不要改。",
+        "内容骨架已经搭好了——大纲和每个镜头的需求都在下面，你看一下要不要改。",
     ):
         yield {"type": "narration", "text": text}
 
@@ -163,8 +151,9 @@ async def run_plan_agent(project, provider):
 
     async for text in _narrate(
         provider,
-        f"已经给出 {len(plan['outline'])} 段大纲、{len(plan['shots'])} 个镜头需求。"
-        "请用户检查并修改，确认后再去检索实景图。用 1-2 句说明可以改哪里。",
+        f"你已经把这 {len(plan['outline'])} 段大纲和 {len(plan['shots'])} 个镜头需求放在下面的卡片里了，"
+        "材料全部在你这边，不需要用户再发任何东西。请告诉他可以直接改哪几项、确认后你就去检索实景图。"
+        "用一句话说，不要罗列清单。",
         "大纲和镜头需求都在上面，段落、景别、时间都可以直接改，确认后我就按这个去找图。",
     ):
         yield {"type": "narration", "text": text}

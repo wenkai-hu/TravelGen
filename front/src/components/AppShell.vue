@@ -37,6 +37,17 @@ const activePage = computed(() => {
   // 历史会话属于 Agent 模式，导航高亮跟着 Agent 走
   return route.name === 'agent' || route.name === 'session-detail' ? 'agent' : 'home'
 })
+
+// 当前会话行：和导航高亮必须同源，只有真的在 Agent 里才亮。
+// 会话是挂在 Agent 下面的，所以「某条会话选中」和「Agent 选中」永远成对出现；
+// 工作台 / 项目 / 素材 不属于 Agent —— 那里一条会话都不该亮
+//（store 里的 sessionId 会跨页保留，用来接着聊，不能拿它当「页面位置」）。
+const activeSessionId = computed(() => {
+  if (route.name === 'session-detail') return String(route.params.id || '')
+  // /agent 但 store 里还挂着某条会话（正在聊）：这一行和导航的 Agent 一起亮
+  if (route.name === 'agent') return String(currentSessionId.value || '')
+  return ''
+})
 const links = [
   { id: 'home', to: '/', label: '工作台', icon: PhSparkle },
   { id: 'agent', to: '/agent', label: 'Agent', icon: PhRobot },
@@ -246,10 +257,10 @@ function onNavClick(link) {
   resetAgentSession()
 }
 
-// 当前会话高亮：地址栏是 /sessions/:id 时按路由判断；
-// 已经切到 /agent 但 store 里还挂着某条会话时，也让那一行亮着。
+// 当前会话高亮：统一走 activeSessionId（见上），保证和导航高亮同一套判断，
+// 不会再出现「工作台亮着、某条会话也亮着」这种对不上的状态。
 function isCurrentSession(session) {
-  return route.params.id === session.id || currentSessionId.value === session.id
+  return activeSessionId.value !== '' && activeSessionId.value === session.id
 }
 
 watch(() => route.fullPath, () => {
@@ -583,7 +594,8 @@ function onLogout() {
   text-decoration: none;
   transition: background 0.15s, color 0.15s;
 }
-.session-item:hover { background: var(--color-primary-fade); color: var(--color-primary); }
+/* 悬停用中性底色：会话行里「选中」是青绿底，两个都染青绿时看起来像同时选中了两条。 */
+.session-item:hover { background: var(--surface-sunken); color: var(--color-ink); }
 .session-item.is-active { background: var(--color-primary-light); color: var(--color-primary-deep); }
 .session-open {
   flex: 1 1 auto;

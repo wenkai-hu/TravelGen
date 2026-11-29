@@ -36,9 +36,13 @@ import {
 import logoUrl from "../images/logo.png";
 import {
   createProject,
+  createStoryboard,
   generateSegments,
   getAgentSession,
   getProject,
+  mixRender,
+  reopenPlan,
+  updateShot,
   uploadShotReference,
 } from "../api";
 import { logout as clearSession } from "../auth";
@@ -58,6 +62,7 @@ import {
   pendingAction,
   pickedModel,
   projectId,
+  requestBgmRecommendation,
   resetSession,
   resumeMediaIfNeeded,
   resumeReferencesIfNeeded,
@@ -469,14 +474,17 @@ function onRefThumbClick(m, group, candidate) {
   selectRef(m, group, candidate);
 }
 
-// 缩略图的 title：说清楚这一下是「选中」还是「看大图」，避免和选图混淆
+// 缩略图的 title：说清楚这一下是「选中」还是「看大图」，避免和选图混淆；
+// 素材库召回的图额外标出来源，和网上检索的图区分开。
 function refThumbHint(m, group, candidate) {
   const name = candidate.title || "实景参考图";
-  if (m.references?.locked) return `${name} · 点击查看大图`;
+  const source = candidate.provider === "rag_library" ? "我的素材库" : "";
+  const prefix = source ? `[${source}] ${name}` : name;
+  if (m.references?.locked) return `${prefix} · 点击查看大图`;
   if (m.selection?.[group.shot_index] === candidate.candidate_id) {
-    return `${name} · 已选，点击查看大图`;
+    return `${prefix} · 已选，点击查看大图`;
   }
-  return `${name} · 点击选中，右下角放大查看`;
+  return `${prefix} · 点击选中，右下角放大查看`;
 }
 
 // 打开时锁住页面滚动、把焦点交给关闭按钮；关闭时原样还回去
@@ -508,14 +516,83 @@ function canConfirmRefs(m) {
   );
 }
 
+// 卡片里是否混有素材库召回的图：有就显示一行来源说明，让角标有解释
+function hasLibraryCandidate(m) {
+  return (m.references?.shots || []).some((g) =>
+    (g.candidates || []).some((c) => c.provider === "rag_library"),
+  );
+}
+
 /* ────────────────────────── 阶段④：文案 ────────────────────────── */
 function canConfirmCopywriting(m) {
   return !sending.value && !m.copywriting?.locked && !m.running && (m.copywriting?.text || "").trim();
 }
 
+// 对齐工作台「返回修改方案」：把已确认的文案解锁，允许回退改文案。
+// 重新确认文案会走原 confirmCopywriting 流程，作废下游分镜与已生成镜头。
+async function reopenCopywriting(m) {
+  if (sending.value || !projectId.value || !m?.copywriting) return;
+  try {
+    await reopenPlan(projectId.value);
+    m.copywriting.locked = false;
+    step.value = 4;
+    message.info("已返回修改文案；重新确认后，后续分镜与已生成镜头会作废并重做");
+  } catch (e) {
+    message.error(e.message || "返回修改文案失败（可能仍有镜头在生成中）");
+  }
+}
+
 /* ────────────────────────── 阶段⑤：分镜 ────────────────────────── */
 function canConfirmStoryboard(m) {
   return !sending.value && !m.storyboard?.locked && !m.running;
+}
+
+// 把后端项目里的分镜（scenes → shot_list）还原成 agent 分镜卡的 shots 结构。
+function storyboardFromProject(project) {
+  const shots = [];
+  for (const scene of project?.storyboard?.scenes || []) {
+    for (const shot of scene.shot_list || []) {
+      shots.push({
+        shot_id: shot.shot_id,
+        duration_s: shot.duration_s || 0,
+        narration: shot.narration || "",
+        prompt: shot.prompt || "",
+        shot_size: shot.shot_size || "",
+        subject: shot.subject || "",
+        camera: { ...(shot.camera || {}) },
+      });
+    }
+  }
+  return { theme: project?.storyboard?.theme || "", shots };
+}
+
+// 对齐工作台「重新规划分镜」：让模型按文案重新拆一版分镜（作废旧镜头与成片）。
+async function replanStoryboard(m) {
+  if (sending.value || !projectId.value || !m?.storyboard) return;
+  try {
+    await createStoryboard(projectId.value, null, true);
+    message.info("正在重新规划分镜…");
+    for (let i = 0; i < 120; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const project = await getProject(projectId.value);
+      if (project.status === "failed") {
+        message.error(project.message || "重新规划分镜失败");
+        return;
+      }
+      if (
+        project.status === "waiting_storyboard_confirm" &&
+        (project.storyboard?.scenes || []).length
+      ) {
+        m.storyboard = { ...storyboardFromProject(project), locked: false };
+        step.value = 5;
+        message.success("分镜已重新规划，请检查后确认（旧镜头与成片已作废）");
+        return;
+      }
+    }
+    message.warning("重新规划分镜耗时较长，请稍后刷新页面查看");
+  } catch (e) {
+    message.error(e.message || "重新规划分镜失败");
+  }
 }
 
 /* ────────────────────────── 阶段⑥：音色配乐 ────────────────────────── */
@@ -738,8 +815,12 @@ function segmentErrorText(item) {
   if (kind === "video") {
     return "生成画面命中内容/版权策略，建议调整画面描述或更换参考图后重试。";
   }
+  // 账号级暂停：不是并发抖动，重试一定失败，必须去控制台处理
+  if (/has been paused|Safe Experience Mode|set usage limit|安全体验模式/i.test(raw)) {
+    return "Seedance 账号的模型已被暂停（通常是「安全体验模式」用量打满）。请到火山方舟控制台的模型激活页提额或关闭安全体验模式后再重试；在此之前重复点击「重新生成」不会成功。";
+  }
   if (/SetLimitExceeded|quota|exceed.*limit/i.test(raw)) {
-    return "Seedance 额度或并发超限，稍后再重试。";
+    return "Seedance 并发或额度受限，稍等几秒再重试（批量生成时我们已自动拉开提交间隔）。";
   }
   return raw.replace(/^RuntimeError:\s*/, "") || "生成失败，可重新生成此镜头。";
 }
@@ -799,6 +880,64 @@ function pickSegmentReference(m, item) {
   segmentRefInput.value?.click();
 }
 
+/* ── 镜头产出后的再编辑：改旁白/提示词/时长 → 保存 → 重新生成 ──
+   对齐原工作台的「编辑镜头 → updateShot → 单镜头重新生成」闭环；
+   时长变化会重排全片时间线，此时按后端返回的 invalidated_segment_ids 全量重生成。 */
+function startSegmentEdit(item) {
+  item._editing = true;
+  item._editNarration = item.narration || "";
+  item._editPrompt = item.prompt || "";
+  item._editDuration = Math.round((item.duration_ms || 0) / 1000);
+}
+
+function cancelSegmentEdit(item) {
+  item._editing = false;
+}
+
+async function saveSegmentEdit(m, item) {
+  const shotId = item.shot_ids?.[0];
+  if (!shotId) return message.warning("这个镜头没有可编辑的 Shot，请重新生成分镜");
+  const prompt = String(item._editPrompt || "").trim();
+  if (!prompt) return message.warning("镜头提示词不能为空");
+  const narration = String(item._editNarration || "").trim();
+  const patch = { prompt, narration };
+  const duration = Number(item._editDuration);
+  const prevDuration = Math.round((item.duration_ms || 0) / 1000);
+  if (Number.isFinite(duration) && duration > 0 && duration !== prevDuration) {
+    patch.duration_s = duration;
+  }
+  segmentBusy.value = item.segment_id;
+  segmentProgress.value = "正在保存修改…";
+  try {
+    // 先写回分镜（后端会把该镜头所在 Segment 标 stale、作废旧成片；时长变化则重排全片）
+    const res = await updateShot(projectId.value, shotId, patch);
+    // 同步本会话里的分镜卡，避免编辑后结果卡和分镜卡对不上
+    const shot = (m.storyboard?.shots || []).find((s) => s.shot_id === shotId);
+    if (shot) {
+      shot.prompt = prompt;
+      shot.narration = narration;
+      if (patch.duration_s) shot.duration_s = patch.duration_s;
+    }
+    item.prompt = prompt;
+    item.narration = narration;
+    if (patch.duration_s) item.duration_ms = patch.duration_s * 1000;
+    item._editing = false;
+    message.success("镜头已修改，正在重新生成…");
+    const invalidated = (res && res.invalidated_segment_ids) || [];
+    const segmentIds = patch.duration_s && invalidated.length
+      ? invalidated
+      : [item.segment_id];
+    segmentProgress.value = `正在重新生成镜头 ${item.shot_ids?.join(" / ") || ""}…`;
+    await generateSegments(projectId.value, segmentIds);
+    await watchSegmentResults(m);
+  } catch (e) {
+    message.error(e.message || "保存并重新生成失败");
+  } finally {
+    segmentBusy.value = "";
+    segmentProgress.value = "";
+  }
+}
+
 async function onSegmentRefPicked(event) {
   const file = Array.from(event.target.files || [])[0];
   event.target.value = "";
@@ -826,6 +965,54 @@ async function onSegmentRefPicked(event) {
 /* ────────────────────────── 阶段⑦：成片 ────────────────────────── */
 function canRender() {
   return !sending.value && step.value === 7;
+}
+
+// 混音：对齐工作台「成片后调节原声轨/配乐轨音量再合成」（mixRender）。
+const mixBusy = ref(false);
+const mixVideoGain = ref(0);
+const mixBgmGain = ref(0);
+
+function syncMixGains() {
+  const fv = [...messages.value]
+    .reverse()
+    .find((x) => x.role === "assistant" && x.finalVideo)?.finalVideo;
+  if (fv?.bgm_mix) {
+    mixVideoGain.value = Number(fv.bgm_mix.video_gain_db) || 0;
+    mixBgmGain.value = Number(fv.bgm_mix.bgm_gain_db) || 0;
+  }
+}
+watch(() => messages.value.length, syncMixGains, { immediate: true });
+
+function canMix(m) {
+  return !sending.value && !!m.finalVideo?.bgm_bed && !!m.finalVideo?.clean;
+}
+
+async function remixFinal(m) {
+  if (mixBusy.value || !canMix(m)) return;
+  mixBusy.value = true;
+  try {
+    const prevMixVersion = Number(m.finalVideo.mix_version) || 0;
+    await mixRender(projectId.value, {
+      video_gain_db: Number(mixVideoGain.value) || 0,
+      bgm_gain_db: Number(mixBgmGain.value) || 0,
+    });
+    message.info("正在按新音量重新混音…");
+    for (let i = 0; i < 120; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const project = await getProject(projectId.value);
+      const fv = project.final_video || {};
+      if ((Number(fv.mix_version) || 0) > prevMixVersion) {
+        m.finalVideo = fv;
+        message.success("混音已更新，可预览 / 下载配乐版");
+        return;
+      }
+    }
+    message.warning("混音耗时较长，请稍后刷新查看");
+  } catch (e) {
+    message.error(e.message || "混音失败（可能当前成片没有独立 BGM 声轨）");
+  } finally {
+    mixBusy.value = false;
+  }
 }
 
 /* ────────────────────────── 提问回答 ────────────────────────── */
@@ -1426,6 +1613,10 @@ onBeforeUnmount(() => {
                     {{ selectedCount(m) }}/{{ m.references.shots.length }}
                   </span>
                 </div>
+                <p v-if="hasLibraryCandidate(m)" class="refs-legend">
+                  <span class="refs-legend-badge">素材库</span>
+                  角标的图来自你的图片素材库（按镜头画面语义召回），其余为网上检索的实景图
+                </p>
 
                 <div
                   v-for="g in m.references.shots"
@@ -1448,6 +1639,7 @@ onBeforeUnmount(() => {
                         :class="{
                           on: m.selection?.[g.shot_index] === c.candidate_id,
                           locked: m.references.locked,
+                          'from-library': c.provider === 'rag_library',
                         }"
                         :aria-pressed="
                           m.selection?.[g.shot_index] === c.candidate_id
@@ -1461,6 +1653,12 @@ onBeforeUnmount(() => {
                           loading="lazy"
                           referrerpolicy="no-referrer"
                         />
+                        <!-- 素材库 RAG 召回的图：角标标出来源，和网上搜到的图区分开 -->
+                        <span
+                          v-if="c.provider === 'rag_library'"
+                          class="ref-badge"
+                          >素材库</span
+                        >
                         <span
                           v-if="m.selection?.[g.shot_index] === c.candidate_id"
                           class="ref-check"
@@ -1526,6 +1724,17 @@ onBeforeUnmount(() => {
                   <template v-if="busyWith('storyboard')">正在生成分镜…</template>
                   <template v-else-if="m.copywriting.locked">已确认</template>
                   <template v-else>确认文案并生成分镜</template>
+                </NButton>
+                <NButton
+                  v-if="m.copywriting.locked"
+                  class="stage-secondary"
+                  block
+                  size="small"
+                  text
+                  :disabled="sending"
+                  @click="reopenCopywriting(m)"
+                >
+                  返回修改文案
                 </NButton>
               </div>
 
@@ -1616,6 +1825,17 @@ onBeforeUnmount(() => {
                   <template v-if="busyWith('media')">正在准备音色与配乐…</template>
                   <template v-else-if="m.storyboard.locked">已确认</template>
                   <template v-else>确认分镜，选择音色配乐</template>
+                </NButton>
+                <NButton
+                  v-if="m.storyboard.locked"
+                  class="stage-secondary"
+                  block
+                  size="small"
+                  text
+                  :disabled="sending"
+                  @click="replanStoryboard(m)"
+                >
+                  重新规划分镜
                 </NButton>
               </div>
 
@@ -1902,6 +2122,56 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
+                <!-- AI 选曲建议：对齐工作台「AI 选曲方向」 -->
+                <div class="bgm-recommend">
+                  <NButton
+                    size="small"
+                    :loading="m.media._music_recommendation_status === 'recommending'"
+                    :disabled="sending"
+                    @click="requestBgmRecommendation(m)"
+                  >
+                    {{
+                      m.media._music_recommendation_status === "recommending"
+                        ? "正在分析选曲方向…"
+                        : "AI 选曲建议"
+                    }}
+                  </NButton>
+                  <div
+                    v-if="m.media._music_recommendation"
+                    class="bgm-recommend-body"
+                  >
+                    <p class="bgm-recommend-line">
+                      <b>风格：</b>{{ m.media._music_recommendation.style }}
+                    </p>
+                    <p class="bgm-recommend-line">
+                      <b>节奏：</b>{{ m.media._music_recommendation.tempo }}
+                    </p>
+                    <p class="bgm-recommend-line">
+                      <b>乐器：</b>{{ m.media._music_recommendation.instruments }}
+                    </p>
+                    <p class="bgm-recommend-line">
+                      <b>情绪：</b>{{ m.media._music_recommendation.mood }}
+                    </p>
+                    <p class="bgm-recommend-line">
+                      <b>理由：</b>{{ m.media._music_recommendation.reason }}
+                    </p>
+                    <p
+                      v-if="m.media._music_recommendation.search_keywords?.length"
+                      class="bgm-recommend-line"
+                    >
+                      <b>检索词：</b>{{
+                        m.media._music_recommendation.search_keywords.join("、")
+                      }}
+                    </p>
+                  </div>
+                  <p
+                    v-if="m.media._music_recommendation_warning"
+                    class="bgm-recommend-warning"
+                  >
+                    {{ m.media._music_recommendation_warning }}
+                  </p>
+                </div>
+
                 <NButton
                   class="stage-confirm"
                   block
@@ -1976,45 +2246,95 @@ onBeforeUnmount(() => {
                   >
                     {{ segmentErrorText(item) }}
                   </p>
-                  <template
-                    v-if="
-                      item.status === 'failed' &&
-                      segmentFailureKind(item) === 'text'
-                    "
-                  >
+
+                  <!-- 旁白 / 画面提示词常驻展示，点「编辑镜头」换成输入框：
+                       生成出来之后也能改，改完「保存并重新生成」即生效 -->
+                  <div v-if="!item._editing" class="shot-result-copy">
                     <p class="shot-result-prompt">
                       <b>旁白：</b>{{ item.narration || "—" }}
                     </p>
                     <p class="shot-result-prompt" :title="item.prompt">
                       <b>画面：</b>{{ item.prompt || "—" }}
                     </p>
-                  </template>
+                  </div>
+                  <div v-else class="shot-result-edit">
+                    <div class="sb-field">
+                      <span class="sb-field-label">旁白</span>
+                      <NInput
+                        v-model:value="item._editNarration"
+                        type="textarea"
+                        :autosize="{ minRows: 1, maxRows: 3 }"
+                        size="small"
+                        placeholder="这一镜要念出来的那句话"
+                      />
+                    </div>
+                    <div class="sb-field">
+                      <span class="sb-field-label">镜头提示词</span>
+                      <NInput
+                        v-model:value="item._editPrompt"
+                        type="textarea"
+                        :autosize="{ minRows: 1, maxRows: 4 }"
+                        size="small"
+                        placeholder="主体、景别、光线、运镜…"
+                      />
+                    </div>
+                    <div class="sb-field">
+                      <span class="sb-field-label">
+                        时长（秒）
+                        <em class="sb-field-hint">改时长会重排全片时间线</em>
+                      </span>
+                      <NInputNumber
+                        v-model:value="item._editDuration"
+                        size="small"
+                        :min="4"
+                        :max="15"
+                        :step="1"
+                        :show-button="true"
+                      />
+                    </div>
+                  </div>
+
+                  <!-- 操作区：已生成 / 失败 / 待重生成的镜头都能改、重生成、换参考图 -->
                   <div
-                    v-if="item.status === 'failed'"
+                    v-if="!['generating', 'pending'].includes(item.status)"
                     class="shot-result-actions"
                   >
+                    <template v-if="!item._editing">
+                      <NButton
+                        size="tiny"
+                        :disabled="!!segmentBusy || sending"
+                        @click="startSegmentEdit(item)"
+                        >编辑镜头</NButton
+                      >
+                      <NButton
+                        size="tiny"
+                        :loading="segmentBusy === item.segment_id"
+                        :disabled="!!segmentBusy || sending"
+                        @click="retrySegment(m, item)"
+                        >重新生成</NButton
+                      >
+                    </template>
+                    <template v-else>
+                      <NButton
+                        size="tiny"
+                        type="primary"
+                        :loading="segmentBusy === item.segment_id"
+                        :disabled="!!segmentBusy || sending"
+                        @click="saveSegmentEdit(m, item)"
+                        >保存并重新生成</NButton
+                      >
+                      <NButton
+                        size="tiny"
+                        :disabled="!!segmentBusy || sending"
+                        @click="cancelSegmentEdit(item)"
+                        >取消</NButton
+                      >
+                    </template>
                     <NButton
-                      size="tiny"
-                      :loading="segmentBusy === item.segment_id"
-                      :disabled="!!segmentBusy || sending"
-                      @click="retrySegment(m, item)"
-                      >重新生成此镜头</NButton
-                    >
-                    <NButton
-                      v-if="segmentFailureKind(item) === 'image'"
                       size="tiny"
                       :disabled="!!segmentBusy || sending"
                       @click="pickSegmentReference(m, item)"
                       >更换参考图</NButton
-                    >
-                    <router-link
-                      :to="`/plan/${projectId}/storyboard`"
-                      class="shot-result-link"
-                      >{{
-                        segmentFailureKind(item) === "text"
-                          ? "去修改画面描述 →"
-                          : "去分镜页处理 →"
-                      }}</router-link
                     >
                   </div>
                 </div>
@@ -2079,6 +2399,44 @@ onBeforeUnmount(() => {
                   >
                     下载配乐版
                   </a>
+                </div>
+
+                <!-- 混音：成片后还能分别调原声轨/配乐轨音量再合成（工作台 mixRender） -->
+                <div v-if="canMix(m)" class="mix-panel">
+                  <div class="mix-head">混音音量（试听后调节，单位 dB）</div>
+                  <div class="mix-row">
+                    <span class="mix-label">原声轨</span>
+                    <NInputNumber
+                      v-model:value="mixVideoGain"
+                      size="small"
+                      :min="-60"
+                      :max="0"
+                      :step="1"
+                      :show-button="true"
+                      :disabled="mixBusy"
+                    />
+                  </div>
+                  <div class="mix-row">
+                    <span class="mix-label">配乐轨</span>
+                    <NInputNumber
+                      v-model:value="mixBgmGain"
+                      size="small"
+                      :min="-60"
+                      :max="0"
+                      :step="1"
+                      :show-button="true"
+                      :disabled="mixBusy"
+                    />
+                  </div>
+                  <NButton
+                    size="small"
+                    type="primary"
+                    :loading="mixBusy"
+                    :disabled="sending"
+                    @click="remixFinal(m)"
+                  >
+                    {{ mixBusy ? "正在混音…" : "重新混音" }}
+                  </NButton>
                 </div>
               </div>
             </div>
@@ -2688,6 +3046,26 @@ onBeforeUnmount(() => {
 .refs-icon { color: var(--color-primary); flex: none; }
 .refs-title { font-size: var(--fs-body); font-weight: 600; }
 .refs-meta { margin-left: auto; font-size: 11.5px; color: var(--ink-tertiary); }
+/* 来源说明：素材库 RAG 召回是「你自己的图」，和网上检索的图混排时要说清楚 */
+.refs-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-tertiary);
+}
+.refs-legend-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.5px;
+}
 .ref-shot { display: flex; flex-direction: column; gap: 7px; }
 .ref-shot-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-secondary); }
 .ref-shot-no { flex: none; font-weight: 650; color: var(--color-primary-deep); }
@@ -2758,6 +3136,24 @@ onBeforeUnmount(() => {
   background: var(--color-primary);
   color: #fff;
 }
+/* 素材库 RAG 召回：左上角角标 + 内描边，和网上搜来的图一眼分开 */
+.ref-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 1px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 22%);
+  pointer-events: none;
+}
+.ref-thumb.from-library { box-shadow: inset 0 0 0 1px var(--color-primary-fade); }
 .ref-empty { font-size: 12px; color: var(--ink-tertiary); }
 .refs-confirm { letter-spacing: 1px; }
 
@@ -2891,6 +3287,7 @@ onBeforeUnmount(() => {
   line-height: 17px;
 }
 .stage-confirm { letter-spacing: 1px; }
+.stage-secondary { margin-top: -2px; color: var(--ink-tertiary); }
 
 /* 分镜镜头行 */
 .sb-shot { display: flex; flex-direction: column; gap: 6px; }
@@ -2901,9 +3298,18 @@ onBeforeUnmount(() => {
 /* 分镜字段标签：placeholder 一填内容就看不见了，旁白/提示词必须常驻可辨 */
 .sb-field { display: flex; flex-direction: column; gap: 3px; }
 .sb-field-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 650;
   color: var(--ink-secondary);
+}
+.sb-field-hint {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--ink-tertiary);
 }
 
 /* 音色配乐选择 */
@@ -2953,6 +3359,29 @@ onBeforeUnmount(() => {
 .media-tab.on em { color: var(--color-primary); }
 .media-hint { margin: 0; font-size: 11.5px; color: var(--ink-tertiary); }
 .media-options { display: flex; flex-wrap: wrap; gap: 6px; }
+/* AI 选曲建议 */
+.bgm-recommend { display: flex; flex-direction: column; gap: 6px; }
+.bgm-recommend-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.bgm-recommend-line {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+.bgm-recommend-line b { font-weight: 650; color: var(--ink-primary); }
+.bgm-recommend-warning {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--color-gold-text, var(--color-gold));
+}
 .media-opt {
   display: inline-flex;
   align-items: center;
@@ -3170,6 +3599,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 .shot-result-prompt b { font-weight: 650; }
+.shot-result-copy { display: flex; flex-direction: column; gap: 2px; }
+.shot-result-edit { display: flex; flex-direction: column; gap: 6px; }
 .shot-result-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3202,6 +3633,19 @@ onBeforeUnmount(() => {
   transition: all 0.15s;
 }
 .final-download:hover { background: var(--color-primary-fade); border-color: var(--color-primary); }
+/* 混音面板 */
+.mix-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.mix-head { font-size: 12px; font-weight: 650; color: var(--ink-secondary); }
+.mix-row { display: flex; align-items: center; gap: 10px; }
+.mix-label { flex: none; width: 52px; font-size: 12px; color: var(--ink-secondary); }
 
 /* ── 提问 ── */
 .question-box {

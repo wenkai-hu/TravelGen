@@ -203,3 +203,67 @@ def validate(text):
     """兼容旧接口：只校验不归一化。"""
     ok, errors, _ = validate_and_normalize(text)
     return ok, errors
+
+
+# ── 旁白文案的 JSON 噪声清洗 ──
+# 模型偶尔直接返回 JSON（[{"time": "【0-7s】", "text": "…"}, …] + alternative_titles/hashtags），
+# 旧的纯正则解析会把 JSON 片段当段落正文塞进文案卡，用户看到的就是
+# 【0-7s】 ", "text": "西湖的秋，先醒在苏堤。…" }, { "time": …
+_COPYWRITING_META_KEYS = ('"alternative_titles"', '"hashtags"', '"titles"')
+_TS_MARKER = re.compile(r"【\s*\d+\s*-\s*\d+\s*s\s*】")
+
+
+def clean_copywriting_text(text: str) -> str:
+    """剥掉误进正文的 JSON 残留，并把内嵌的【a-bs】时间戳断成多行。
+
+    两类用途：
+    1. 解析新输出时兜底（JSON 解析失败但正文里混进了 JSON 片段）；
+    2. 历史脏数据自愈 —— ``Project.copywriting_text`` 读取时也过一遍，
+       已经写坏的段落不需要迁移就能重新变成可读文案。
+    时间戳断行后，确认文案时 ``_parse_cw`` 才能按段落重新切开。
+    """
+    s = (text or "").strip()
+    if not s:
+        return ""
+    if any(token in s for token in ('"text"', '"time"', '"alternative_titles"', '"hashtags"')):
+        # 标题 / 标签属于元数据，不属于旁白正文：从第一个元数据键处截断
+        for key in _COPYWRITING_META_KEYS:
+            cut = s.find(key)
+            if cut > 0:
+                s = s[:cut]
+        # 去掉 JSON 结构与键名残留（只在确认是 JSON 残留时才动手，避免误伤正常引号）
+        s = re.sub(r'"?\s*,?\s*"(?:time|text|duration_s)"\s*:\s*"?', " ", s)
+        s = re.sub(r'"?\s*[\]}]\s*,?\s*[\[{]?\s*"?', " ", s)
+        s = re.sub(r'^\s*[\[{]\s*"?', " ", s)
+        s = s.replace('"', " ")
+    # 时间戳前断行：让“一段里塞了四段旁白”的脏数据恢复成四行
+    if len(_TS_MARKER.findall(s)) > 1:
+        s = re.sub(r"[ \t]*(?=【\s*\d+\s*-\s*\d+\s*s\s*】)", "\n", s)
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n{2,}", "\n", s)
+    return s.strip().strip("，,;；\"'{}[] ")
+
+
+def clean_hashtag(tag: str) -> str:
+    """标签同样是脏数据重灾区（``#西湖秋色",`` 这种尾部残留）。"""
+    return re.sub(r"[\s\"'，,;；\]}]+$", "", str(tag or "").strip()).strip()
+
+
+def clean_titles(titles) -> list[str]:
+    """标题列表清洗：剥 JSON 残留与书名号，保序去空。"""
+    out: list[str] = []
+    for title in titles if isinstance(titles, list) else []:
+        name = clean_copywriting_text(str(title)).strip().strip("《》\"'“”「」 ")
+        if name and name not in out:
+            out.append(name)
+    return out[:2]
+
+
+def clean_hashtags(tags) -> list[str]:
+    """标签列表清洗：只保留以 # 开头的，去掉 JSON 尾巴。"""
+    out: list[str] = []
+    for tag in tags if isinstance(tags, list) else []:
+        cleaned = clean_hashtag(str(tag))
+        if cleaned.startswith("#") and cleaned not in out:
+            out.append(cleaned)
+    return out[:3]

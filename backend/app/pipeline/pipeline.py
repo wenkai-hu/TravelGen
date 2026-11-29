@@ -59,6 +59,67 @@ def _explain_submit_error(err, images, asset_ids):
     return f"{err}\n→ 被拦截的是第 {index} 张参考图（{name}）：{hint}"
 
 
+# ── Seedance 提交节流 ──
+# 同一账号的并发任务数有硬上限：4 个镜头背靠背提交时，第 2/3/4 个会被
+# SetLimitExceeded 打回（真实事故：批量生成里 3 个镜头全部失败，报「额度或并发超限」）。
+# 因此提交之间留间隔，并对限流错误做退避重试，而不是等失败后再补一次。
+SEEDANCE_SUBMIT_GAP_S = 3.0
+SEEDANCE_LIMIT_RETRY_DELAYS = (5.0, 10.0, 20.0)
+_LIMIT_ERROR_HINTS = ("setlimitexceeded", "quota", "exceed", "too many", "concurrent",
+                      "rate limit", "429", "limit exceeded",
+                      "额度", "并发超限", "超过限额", "限流")
+# 账号级「模型被暂停」：火山方舟安全体验模式打满用量后，模型会被直接 pause。
+# 这不是并发抖动，退避重试和换时间重试都不会成功，只能去控制台提额/关闭该模式。
+_ACCOUNT_PAUSED_HINTS = ("has been paused", "safe experience mode", "set usage limit",
+                         "模型服务已暂停", "安全体验模式")
+
+
+def _is_rate_limited(err) -> bool:
+    """提交被限流/超额：可以等一会儿再试（与审核类拒绝区分开）。"""
+    text = str(err or "").lower()
+    return bool(text) and any(hint in text for hint in _LIMIT_ERROR_HINTS)
+
+
+def _is_account_paused(err) -> bool:
+    """账号级暂停（模型被 pause）：重试无意义，必须人工去控制台处理。"""
+    text = str(err or "").lower()
+    return bool(text) and any(hint in text for hint in _ACCOUNT_PAUSED_HINTS)
+
+
+def _account_paused_message(err) -> str:
+    return (f"{err}\n→ Seedance 账号的模型已被暂停（通常是「安全体验模式」用量打满）。"
+            "请到火山方舟控制台的模型激活页提额或关闭安全体验模式后再重试；"
+            "在此之前重复点击「重新生成」不会成功。")
+
+
+async def _submit_with_backoff(submit):
+    """执行一次提交；被限流就退避重试。submit 是无参可调用对象，返回 (tid, err)。"""
+    tid, err = await submit()
+    for delay in SEEDANCE_LIMIT_RETRY_DELAYS:
+        if tid or not _is_rate_limited(err) or _is_permanent_submit_error(err) \
+                or _is_account_paused(err):
+            break
+        await asyncio.sleep(delay)
+        tid, err = await submit()
+    if not tid and _is_account_paused(err):
+        err = _account_paused_message(err)
+    return tid, err
+
+
+async def _submit_sequentially(items, submit_for):
+    """逐个提交（彼此留间隔 + 限流退避），返回与 items 等长的 [(tid, err)]。
+
+    轮询仍然是并发的（Seedance 侧任务并行跑），只是「提交」这一刻串行化，
+    否则一次性连提 N 个必然触发并发上限。
+    """
+    results = []
+    for index, item in enumerate(items):
+        if index:
+            await asyncio.sleep(SEEDANCE_SUBMIT_GAP_S)
+        results.append(await _submit_with_backoff(lambda item=item: submit_for(item)))
+    return results
+
+
 def order_rule(auto_order: bool) -> str:
     """约束 9 的完整正文。auto_order 由用户在确认参考图时选。"""
     return (ORDER_RULE_BY_AI if auto_order else ORDER_RULE_BY_USER) + ORDER_RULE_COMMON
@@ -340,14 +401,23 @@ class PipelineRunner:
             prepared[segment["segment_id"]] = (prompt, images, voice_audio)
 
         clips = []
+        jobs = []
         for segment in segments:
             segment_id = segment["segment_id"]
             prompt, images, audio = prepared[segment_id]
-            duration = int(round(segment["duration_ms"] / 1000))
-            tid, err = await asyncio.to_thread(
+            jobs.append((segment, prompt, images, audio, int(round(segment["duration_ms"] / 1000))))
+
+        async def _submit(job):
+            _segment, prompt, images, audio, duration = job
+            return await asyncio.to_thread(
                 ark_client.submit_safe, self.seedance, prompt, duration, resolution, ratio,
                 images=images or None, audio=audio, generate_audio=not is_quick_mode,
             )
+
+        # 逐个提交（带间隔与限流退避）：连提 N 个会触发 Seedance 并发上限
+        submitted = await _submit_sequentially(jobs, _submit)
+        for (segment, prompt, images, _audio, _duration), (tid, err) in zip(jobs, submitted):
+            segment_id = segment["segment_id"]
             if not tid:
                 asset_ids = visual_rag.ordered_asset_ids(
                     project, visual_rag.segment_shots(project, segment))[:len(images)]
@@ -358,7 +428,7 @@ class PipelineRunner:
                 "task_id": tid,
                 "status": "queued" if tid else "failed",
                 "prompt": prompt,
-                "duration_s": duration,
+                "duration_s": _duration,
                 "voice_reference_sha256": project.voice.get("reference_sha256", ""),
                 "voice_version": project.voice.get("version", 0),
                 "narration_hash": hashlib.sha256(segment.get("narration_text", "").encode("utf-8")).hexdigest(),
@@ -392,19 +462,25 @@ class PipelineRunner:
                     if not clip.get("normalized_av_path"):
                         clip["status"] = "failed"
                         clip["error"] = "视频下载或原生音视频归一化失败"
+                elif _is_account_paused(err):
+                    # 账号级暂停（安全体验模式用满）：任务不会自己恢复，
+                    # 继续轮询只是白打请求，直接失败并给出可操作提示。
+                    clip["status"], clip["error"], clip["no_retry"] = (
+                        "failed", _account_paused_message(err), True)
+                elif _is_rate_limited(err):
+                    # 查询被限流 ≠ 任务失败：Seedance 侧可能仍在生成，继续等
+                    clip["poll_error"] = err
                 elif status in ("failed", "expired", "cancelled"):
                     clip["status"], clip["error"] = "failed", err
                 elif err:
                     clip["poll_error"] = err   # 网络抖动：记下但继续轮询，由轮询上限兜底
                 else:
                     clip["status"] = status
-            results = await asyncio.gather(*(
-                asyncio.to_thread(
-                    ark_client.submit_safe, self.seedance, clip["prompt"], clip["duration_s"],
-                    resolution, ratio,
-                    images=prepared[clip["segment_id"]][1] or None,
-                    audio=prepared[clip["segment_id"]][2], generate_audio=not is_quick_mode,
-                ) for clip in retry
+            results = await _submit_sequentially(retry, lambda c: asyncio.to_thread(
+                ark_client.submit_safe, self.seedance, c["prompt"], c["duration_s"],
+                resolution, ratio,
+                images=prepared[c["segment_id"]][1] or None,
+                audio=prepared[c["segment_id"]][2], generate_audio=not is_quick_mode,
             ))
             for clip, (tid, err) in zip(retry, results):
                 clip["retried"] = True
@@ -491,6 +567,13 @@ class PipelineRunner:
                         else:
                             clip["status"], clip["error"] = "failed", "视频下载或归一化失败"
                         break
+                    if _is_account_paused(error):
+                        clip["status"], clip["error"], clip["no_retry"] = (
+                            "failed", _account_paused_message(error), True)
+                        break
+                    if _is_rate_limited(error):
+                        clip["poll_error"] = error   # 查询被限流：任务可能还在跑，继续等
+                        continue
                     if status in {"failed", "expired", "cancelled"}:
                         clip["status"], clip["error"] = "failed", error
                         break
@@ -613,7 +696,7 @@ class PipelineRunner:
             text = await self._ask(messages)
             if not text:
                 continue
-            cw = _parse_cw(text)
+            cw = _parse_cw(text, task.request.get("duration_s"))
             if not cw["paragraphs"]:
                 last_errors = ["Copywriting 输出格式无法解析"]
             else:
@@ -720,12 +803,19 @@ class PipelineRunner:
             prepared[sh["shot_id"]] = visual_rag.compile_shot_input(project or task, sh)
 
         clips = []
+        jobs = []
         for sh in shots:
-            duration = _shot_duration(sh)
             compiled_prompt, images = prepared[sh["shot_id"]]
-            tid, err = await asyncio.to_thread(
+            jobs.append((sh, compiled_prompt, images, _shot_duration(sh)))
+
+        async def _submit(job):
+            _sh, compiled_prompt, images, duration = job
+            return await asyncio.to_thread(
                 ark_client.submit_safe, self.seedance, compiled_prompt, duration, resolution, ratio,
                 images=images or None)
+
+        submitted = await _submit_sequentially(jobs, _submit)
+        for (sh, compiled_prompt, images, duration), (tid, err) in zip(jobs, submitted):
             clips.append({"shot_id": sh["shot_id"], "task_id": tid,
                           "status": "queued" if tid else "failed",
                           "prompt": compiled_prompt,
@@ -757,6 +847,11 @@ class PipelineRunner:
                     c["status"] = "succeeded"
                     c["video_url"] = url
                     c["local_path"] = await self._download_video(task, c, url)
+                elif _is_account_paused(err):
+                    c["status"], c["error"], c["no_retry"] = (
+                        "failed", _account_paused_message(err), True)
+                elif _is_rate_limited(err):
+                    c["poll_error"] = err   # 查询被限流 ≠ 任务失败，继续等
                 elif status in ("failed", "expired"):
                     c["status"] = "failed"
                     c["error"] = err
@@ -765,11 +860,9 @@ class PipelineRunner:
                 else:
                     c["status"] = status
             # 2b) 失败未重试的重新提交（1 次机会）
-            results = await asyncio.gather(*(
-                asyncio.to_thread(
-                    ark_client.submit_safe, self.seedance, c["prompt"], c["duration_s"], resolution, ratio,
-                    images=prepared[c["shot_id"]][1] or None)
-                for c in retry))
+            results = await _submit_sequentially(retry, lambda c: asyncio.to_thread(
+                ark_client.submit_safe, self.seedance, c["prompt"], c["duration_s"], resolution, ratio,
+                images=prepared[c["shot_id"]][1] or None))
             for c, (tid, err) in zip(retry, results):
                 c["retried"] = True
                 if tid:
@@ -912,9 +1005,127 @@ def narration_style_errors(paragraphs: list[dict]) -> list[str]:
     return errors
 
 
-def _parse_cw(text):
-    """解析文案输出（【0-15s】段落 + 标题 + 标签）→ 契约结构。"""
-    import re
+def _json_payload(text: str):
+    """从模型输出里抠出第一个 JSON 值（允许 ```json 围栏、允许后面跟杂项）。"""
+    s = (text or "").strip()
+    fence = re.search(r"```(?:json)?\s*(.+?)```", s, re.S)
+    if fence:
+        s = fence.group(1).strip()
+    starts = [i for i in (s.find("{"), s.find("[")) if i >= 0]
+    if not starts:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(s, min(starts))[0]
+    except ValueError:
+        return None
+
+
+def _duration_from_time(value) -> int | None:
+    """从「【0-7s】」这类时间标记里取时长；取不到返回 None。"""
+    match = re.search(r"(\d+)\s*[-–~至]\s*(\d+)", str(value or ""))
+    if not match:
+        return None
+    duration = int(match.group(2)) - int(match.group(1))
+    return duration if duration > 0 else None
+
+
+def _json_list_after(text: str, key: str) -> list:
+    """从 JSON 主体之外的尾巴里捞一个数组（模型常写成 ``[...], "hashtags": [...]}``）。"""
+    match = re.search(r'"%s"\s*:\s*(\[.*?\])' % re.escape(key), text or "", re.S)
+    if not match:
+        return []
+    try:
+        value = json.loads(match.group(1))
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _parse_cw_json(text: str, total_duration: int | None = None):
+    """按 JSON 解析文案输出；不是 JSON 或结构对不上时返回 None。
+
+    模型有时无视「【0-15s】正文」格式，直接返回
+    ``[{"time": "【0-7s】", "text": "…"}, …]`` + ``alternative_titles`` / ``hashtags``。
+    纯正则解析会把这些片段当正文（真实事故：文案卡显示
+    ``【0-7s】 ", "text": "西湖的秋…" }, { "time": …``），所以先试 JSON。
+    """
+    payload = _json_payload(text)
+    if payload is None:
+        return None
+    if isinstance(payload, dict):
+        raw = payload.get("paragraphs") or payload.get("sections") or payload.get("narration")
+        titles = payload.get("titles") or payload.get("alternative_titles") or []
+        hashtags = payload.get("hashtags") or payload.get("tags") or []
+    elif isinstance(payload, list):
+        # 模型把元数据写在数组外面（``[...], "alternative_titles": [...]}``），
+        # raw_decode 只吃到数组结尾，标题/标签要单独从尾巴里捞。
+        raw = payload
+        titles = _json_list_after(text, "alternative_titles") or _json_list_after(text, "titles")
+        hashtags = _json_list_after(text, "hashtags")
+    else:
+        return None
+    if not isinstance(raw, list) or not raw:
+        return None
+
+    paragraphs = []
+    for item in raw:
+        if isinstance(item, str):
+            body, duration = item, None
+        elif isinstance(item, dict):
+            body = item.get("text") or item.get("content") or item.get("narration") or ""
+            duration = item.get("duration_s")
+            if not isinstance(duration, (int, float)) or duration <= 0:
+                duration = _duration_from_time(item.get("time") or item.get("range")
+                                               or item.get("period"))
+            else:
+                duration = int(duration)
+        else:
+            continue
+        body = v.clean_copywriting_text(str(body))
+        if not body:
+            continue
+        paragraphs.append({"idx": len(paragraphs) + 1, "text": body,
+                           "duration_s": int(duration) if duration else 0})
+    if not paragraphs:
+        return None
+
+    # 没有任何时长信息时按总数均分，别让下游拿到 duration_s=0
+    if total_duration and not any(p["duration_s"] for p in paragraphs):
+        base = max(1, int(total_duration) // len(paragraphs))
+        for item in paragraphs:
+            item["duration_s"] = base
+    elif total_duration and not all(p["duration_s"] for p in paragraphs):
+        for item in paragraphs:
+            if not item["duration_s"]:
+                item["duration_s"] = max(1, int(total_duration) // len(paragraphs))
+
+    if isinstance(titles, str):
+        titles = [titles]
+    clean_titles = []
+    for title in titles if isinstance(titles, list) else []:
+        name = re.search(r"《(.+?)》", str(title)) or re.match(r"^(.+)$", str(title).strip())
+        name = (name.group(1) if name else "").replace("*", "").strip().strip("\"'“”「」")
+        if name and name not in clean_titles:
+            clean_titles.append(name)
+    if isinstance(hashtags, str):
+        hashtags = re.findall(r"#\S+", hashtags)
+    clean_tags = []
+    for tag in hashtags if isinstance(hashtags, list) else []:
+        tag = v.clean_hashtag(str(tag))
+        if tag.startswith("#") and tag not in clean_tags:
+            clean_tags.append(tag)
+    return {"titles": clean_titles[:2] or ["无标题"],
+            "paragraphs": paragraphs, "hashtags": clean_tags[:3]}
+
+
+def _parse_cw(text, total_duration: int | None = None):
+    """解析文案输出（【0-15s】段落 + 标题 + 标签）→ 契约结构。
+
+    先按 JSON 解析（模型偶尔直接吐 JSON），失败再走正文格式正则。
+    """
+    json_cw = _parse_cw_json(text, total_duration)
+    if json_cw:
+        return json_cw
     paragraphs = []
     # 段落止于下一段 / 分隔线 / 标题标签小节（即使小节粘在段尾同一行，如「…C位出道。**备选标题：**…」）
     para_re = re.compile(r"【(\d+)-(\d+)s】\s*(.+?)(?=\n【|\n---|备选标题|候选标题|封面标题|标题候选|传播话题标签|话题标签|\Z)", re.S)
@@ -924,6 +1135,10 @@ def _parse_cw(text):
         start, end = int(m.group(1)), int(m.group(2))
         text_part = m.group(3).strip().strip("*# ").replace("\n", "")
         text_part = char_count_re.sub("", text_part).strip()
+        # 兜底清洗：万一正文里还是混进了 JSON 片段（如 " }, { "time": …）
+        text_part = v.clean_copywriting_text(text_part)
+        if not text_part:
+            continue
         paragraphs.append({"idx": len(paragraphs) + 1,
                            "text": text_part,
                            "duration_s": end - start})
@@ -937,5 +1152,6 @@ def _parse_cw(text):
         if s and s not in cleaned:
             cleaned.append(s)
     titles = cleaned or ["无标题"]  # 兜底②：绝不抓段落时间戳当标题
-    tags = re.findall(r"#\S+", text)
+    tags = [v.clean_hashtag(tag) for tag in re.findall(r"#\S+", text)]
+    tags = [tag for tag in tags if tag.startswith("#")]
     return {"titles": titles[:2], "paragraphs": paragraphs, "hashtags": tags[:3]}

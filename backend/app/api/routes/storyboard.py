@@ -13,6 +13,7 @@ from ...pipeline import model_client, segment_planner, visual_rag, vlm_client
 from ...pipeline import validate as v
 from ...pipeline.demo import parse_script
 from ...pipeline.pipeline import _parse_cw
+from ...pipeline.validate import clean_hashtags, clean_titles
 from ...schemas import ConfirmPlanRequest, SegmentPatch, ShotPatch, StoryboardRequest
 from ...services import workflow
 from ..deps import get_current_user
@@ -38,17 +39,18 @@ async def confirm_plan(pid: str, req: ConfirmPlanRequest, user: str = Depends(ge
     project = workflow._owned_project(pid, user)
     if project.status != "waiting_confirm":
         workflow._state_guard(project, {"waiting_confirm"}, "确认方案")
-    cw = _parse_cw(req.copywriting)
+    cw = _parse_cw(req.copywriting, project.request.get("duration_s"))
     if not cw["paragraphs"]:
         # 兜底：用户编辑可能丢了【0-15s】时间戳标记，整段当一个段落（前端体验优先，不拒绝）
         cw = {"titles": cw["titles"], "hashtags": cw["hashtags"],
               "paragraphs": [{"idx": 1, "text": req.copywriting.strip(),
                               "duration_s": project.request.get("duration_s", 60)}]}
-    # 发布素材保真：用户文本不含《》/# 时 _parse_cw 抓不到标题/标签，沿用确认前生成的
+    # 发布素材保真：用户文本不含《》/# 时 _parse_cw 抓不到标题/标签，沿用确认前生成的。
+    # 沿用前必须清洗：历史脏数据里这两个字段带 JSON 尾巴（如 ``#西湖秋色",``）。
     if cw["titles"] == ["无标题"] and project.copywriting.get("titles"):
-        cw["titles"] = project.copywriting["titles"]
+        cw["titles"] = clean_titles(project.copywriting["titles"]) or cw["titles"]
     if not cw["hashtags"] and project.copywriting.get("hashtags"):
-        cw["hashtags"] = project.copywriting["hashtags"]
+        cw["hashtags"] = clean_hashtags(project.copywriting["hashtags"])
     project.copywriting = cw
     project.draft.pop("plan", None)
     project.script = parse_script(cw)

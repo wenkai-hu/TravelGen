@@ -81,11 +81,21 @@ class Project:
 
     @property
     def copywriting_text(self) -> str:
-        """B 文档展示格式：文案段落拼接字符串（【0-15s】…）。"""
+        """B 文档展示格式：文案段落拼接字符串（【0-15s】…）。
+
+        读取时顺带清洗：模型曾直接返回 JSON，旧的纯正则解析把 JSON 片段写进了
+        段落正文，文案卡上就会显示 ``", "text": "…" }, { "time": …``。在这里统一
+        过一遍清洗，已经写坏的历史项目不用迁移也能恢复成可读文案。
+        """
+        from ..pipeline.validate import clean_copywriting_text  # 惰性导入，避免 domain → pipeline 的循环
+
         parts, t = [], 0
         for p in self.copywriting.get("paragraphs", []):
+            body = clean_copywriting_text(p.get("text", ""))
+            if not body:
+                continue
             t2 = t + p.get("duration_s", 0)
-            parts.append(f"【{t}-{t2}s】{p.get('text', '')}")
+            parts.append(f"【{t}-{t2}s】{body}")
             t = t2
         return "\n".join(parts)
 
