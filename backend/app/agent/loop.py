@@ -20,6 +20,7 @@ import json
 
 from ..pipeline import model_client
 from . import prompts, tools
+from .streaming import stream_chat_events
 
 MAX_STEPS = 8
 
@@ -47,29 +48,25 @@ async def _real(provider, user_messages, draft):
 
     for _ in range(MAX_STEPS):
         message = None
-        buffer: list[str] = []
+        content_parts: list[str] = []
         streamed = False
         try:
-            async for kind, payload in model_client.stream_chat(provider, msgs, tools.TOOLS):
-                if kind == "final":
+            async for ev_type, payload in stream_chat_events(
+                    provider, msgs, tools.TOOLS, content_parts=content_parts):
+                if ev_type == "final":
                     message = payload
                     continue
-                if not streamed:
-                    streamed = True
-                    yield {"type": "thinking_start"}
-                text = payload if isinstance(payload, str) else ""
-                if not text:
-                    continue
-                # reasoning_content 与正文都进「思考过程」：一轮里工具调用之前的叙述
-                # 对用户就是 agent 的推理过程。
-                buffer.append(text)
-                yield {"type": "thinking", "text": text}
+                streamed = True
+                if ev_type == "thinking":
+                    yield {"type": "thinking", "text": payload}
+                else:
+                    yield {"type": ev_type}
         except Exception as exc:  # noqa: BLE001
             if not streamed:
                 yield {"type": "error", "message": f"模型调用失败：{type(exc).__name__}"}
                 yield {"type": "done", "status": "failed", "fields": fields}
                 return
-            message = {"role": "assistant", "content": "".join(buffer)}
+            message = {"role": "assistant", "content": "".join(content_parts)}
 
         if streamed:
             yield {"type": "thinking_end"}

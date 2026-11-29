@@ -34,6 +34,7 @@ import {
   PhX,
 } from "@phosphor-icons/vue";
 import logoUrl from "../images/logo.png";
+import MarkdownText from "../components/MarkdownText.vue";
 import {
   createProject,
   createStoryboard,
@@ -60,7 +61,6 @@ import {
   loadSessionSnapshot,
   messages,
   pendingAction,
-  pickedModel,
   projectId,
   requestBgmRecommendation,
   resetSession,
@@ -69,6 +69,7 @@ import {
   retryCandidatePolling,
   segmentResultsFromProject,
   selectMediaVoice,
+  sendAgentMessage,
   sendMessage,
   sending,
   sessionId,
@@ -92,7 +93,9 @@ import {
   RESOLUTIONS,
   SCENE_TYPES,
   STYLE_PRESETS,
+  VIDEO_MODELS,
   VOICE_LANGUAGES,
+  resolutionsForModel,
 } from "../constants";
 
 const props = defineProps({
@@ -171,6 +174,7 @@ const FIELD_LABELS = {
   duration_s: "时长(秒)",
   aspect_ratio: "画幅",
   resolution: "分辨率",
+  video_model: "视频模型",
   description: "补充说明",
   mode: "创作模式",
   language: "配音语种",
@@ -185,6 +189,7 @@ const FIELD_ORDER = [
   "duration_s",
   "aspect_ratio",
   "resolution",
+  "video_model",
   "mode",
   "language",
   "description",
@@ -195,6 +200,7 @@ const SELECT_OPTIONS = {
   scene_type: SCENE_TYPES.map((s) => s.value),
   aspect_ratio: ASPECT_RATIOS,
   resolution: RESOLUTIONS,
+  video_model: VIDEO_MODELS.map((m) => ({ label: `Seedance ${m.replace("seedance-", "")}`, value: m })),
   mode: [
     { label: "视频 + AI 配音", value: "story" },
     { label: "仅视频", value: "quick" },
@@ -205,10 +211,28 @@ const SELECT_OPTIONS = {
 };
 const CREATABLE_FIELDS = new Set(["language", "audience", "style"]);
 
-const selectOptions = (key) =>
-  (SELECT_OPTIONS[key] || []).map((item) =>
+// 分辨率选项跟随所选视频模型：fast 版最高 720p，选 1080p 会被接口 400 拒绝。
+const selectOptions = (key, fields) => {
+  if (key === "resolution") {
+    // 编辑态优先用草稿里刚选的模型，避免「先选 2.0 再选 1080p」这种无效组合
+    const model = fields?.video_model || "seedance-2.5";
+    return resolutionsForModel(model).map((v) => ({ label: v, value: v }));
+  }
+  return (SELECT_OPTIONS[key] || []).map((item) =>
     typeof item === "string" ? { label: item, value: item } : item,
   );
+};
+
+// 切换视频模型时，把已经不合法的分辨率一起下调（2.5→2.0 时 1080p 不可用）
+function onPickVideoModel(m, value) {
+  if (!m?.editBuf) return;
+  m.editBuf.video_model = value;
+  const allowed = resolutionsForModel(value);
+  if (!allowed.includes(m.editBuf.resolution)) {
+    m.editBuf.resolution = allowed[allowed.length - 1];
+  }
+}
+
 const hasSelect = (key) => Boolean(SELECT_OPTIONS[key]);
 const isMissing = (key, fields) =>
   REQUIRED_FIELDS.includes(key) && !String(fields?.[key] ?? "").trim();
@@ -216,6 +240,8 @@ const isMissing = (key, fields) =>
 function displayValue(key, value) {
   if (value === undefined || value === null || value === "") return "—";
   if (key === "mode") return value === "quick" ? "仅视频" : "视频 + AI 配音";
+  if (key === "video_model") return String(value).replace("seedance-", "Seedance ");
+  if (key === "resolution") return String(value);
   return String(value);
 }
 
@@ -242,47 +268,22 @@ function useSuggest(text) {
   });
 }
 
-/* ────────────────────────── 模型选择（外观件） ────────────────────────── */
-// 只影响发送条上显示的名字，创建项目时仍固定按 seedance-2.5 调用。
-const MODEL_OPTIONS = [
-  { value: "seedance-2.5", label: "Seedance 2.5" },
-  { value: "seedance-2.0", label: "Seedance 2.0" },
-];
-const modelMenuOpen = ref(false);
-const modelPickerRef = ref(null);
-const pickedModelLabel = computed(
-  () => MODEL_OPTIONS.find((m) => m.value === pickedModel.value)?.label ?? "",
-);
+/* ────────────────────────── 模型选择 ────────────────────────── */
+// 编排 Agent 模型固定为后端 agent provider（Ark deepseek-v4-pro），这里只做展示；
+// 视频生成模型已移到阶段①的「创作参数」卡里选。
+const AGENT_MODEL_LABEL = "DeepSeek V4 Pro";
 
-function toggleModelMenu() {
-  modelMenuOpen.value = !modelMenuOpen.value;
-}
-function pickModel(value) {
-  pickedModel.value = value;
-  modelMenuOpen.value = false;
-}
-function closeModelMenuOnOutside(e) {
-  if (!modelMenuOpen.value) return;
-  if (modelPickerRef.value?.contains(e.target)) return;
-  modelMenuOpen.value = false;
-}
-function closeModelMenuOnEsc(e) {
+function closeViewerOnEsc(e) {
   if (e.key !== "Escape") return;
-  // 大图预览在最上层：Esc 先关它，再轮到模型下拉
-  if (viewerImage.value) {
-    closeViewer();
-    return;
-  }
-  modelMenuOpen.value = false;
+  // 大图预览在最上层：Esc 关掉它
+  if (viewerImage.value) closeViewer();
 }
 
 onMounted(() => {
-  document.addEventListener("click", closeModelMenuOnOutside);
-  document.addEventListener("keydown", closeModelMenuOnEsc);
+  document.addEventListener("keydown", closeViewerOnEsc);
 });
 onBeforeUnmount(() => {
-  document.removeEventListener("click", closeModelMenuOnOutside);
-  document.removeEventListener("keydown", closeModelMenuOnEsc);
+  document.removeEventListener("keydown", closeViewerOnEsc);
 });
 
 /* ────────────────────────── 发送 ────────────────────────── */
@@ -308,7 +309,8 @@ function scrollToBottom(force = false) {
 function send(text) {
   stickToBottom.value = true;
   scrollToBottom(true);
-  sendMessage(text);
+  if (projectId.value) sendAgentMessage(text);
+  else sendMessage(text);
 }
 
 // 流式增量来自 store，用深度监听驱动自动贴底（用户往上翻时 stickToBottom 会关掉）。
@@ -805,6 +807,10 @@ function segmentFailureKind(item) {
 // 其余仍保留原文（去 RuntimeError 前缀），方便贴给后端排查。
 function segmentErrorText(item) {
   const raw = item.error || "";
+  // 参数类失败：分辨率超出模型能力（fast 版最高 720p），直接把原因和改法说清楚
+  if (/resolution.*not valid for model|InvalidParameter/i.test(raw) && /resolution/i.test(raw)) {
+    return "当前视频模型不支持这个分辨率（Seedance 2.0-fast 最高只到 720p）。把项目分辨率改成 720p 后重新生成，或在 experiments/config.json 把视频模型换回标准版/2.5 版即可支持 1080p。";
+  }
   const kind = segmentFailureKind(item);
   if (kind === "text") {
     return "这个镜头的画面描述/旁白被 Seedance 判定为敏感文本。请修改该镜头的描述，去掉旗帜、政治符号、真实人物身份、未成年人等容易触发的表述后重试。";
@@ -1108,7 +1114,7 @@ async function confirmAndCreate(m) {
       duration_s: Number(f.duration_s) || DURATION_RANGE.default,
       aspect_ratio: f.aspect_ratio || "9:16",
       resolution: f.resolution || "1080p",
-      video_model: pickedModel.value,
+      video_model: f.video_model || "seedance-2.5",
       description: f.description || "",
       mode: f.mode || "story",
       language: f.language || DEFAULT_LANGUAGE,
@@ -1314,9 +1320,12 @@ onBeforeUnmount(() => {
                 </div>
               </template>
 
-              <!-- 答复正文（流式） -->
+              <!-- 答复正文（流式）：按 Markdown 子集渲染，避免 **加粗** 原样露出来 -->
               <div v-if="m.answer" class="answer">
-                {{ m.answer }}<span v-if="m.running" class="caret" />
+                <MarkdownText :text="m.answer" /><span
+                  v-if="m.running"
+                  class="caret"
+                />
               </div>
               <!-- 等待首 token -->
               <div
@@ -1390,11 +1399,12 @@ onBeforeUnmount(() => {
                       <NSelect
                         v-if="hasSelect(k)"
                         v-model:value="m.editBuf[k]"
-                        :options="selectOptions(k)"
+                        :options="selectOptions(k, m.editBuf)"
                         :filterable="CREATABLE_FIELDS.has(k)"
                         :tag="CREATABLE_FIELDS.has(k)"
                         size="small"
                         placeholder="选择或输入"
+                        @update:value="(v) => k === 'video_model' && onPickVideoModel(m, v)"
                       />
                       <NInputNumber
                         v-else-if="k === 'duration_s'"
@@ -1453,6 +1463,8 @@ onBeforeUnmount(() => {
                 <div class="plan-head">
                   <PhListChecks :size="14" class="plan-icon" />
                   <span class="plan-title">内容骨架</span>
+                  <span v-if="m._stale" class="card-badge stale">已失效</span>
+                  <span v-else-if="m._aiEdited" class="card-badge ai">AI 已修改</span>
                   <span class="plan-meta">
                     {{ m.plan.outline.length }} 段 · {{ m.plan.shots.length }} 个镜头 ·
                     共 {{ m.plan.duration_s }}s
@@ -1608,6 +1620,8 @@ onBeforeUnmount(() => {
                 <div class="refs-head">
                   <PhImage :size="14" class="refs-icon" />
                   <span class="refs-title">实景参考图</span>
+                  <span v-if="m._stale" class="card-badge stale">已失效</span>
+                  <span v-else-if="m._aiEdited" class="card-badge ai">AI 已修改</span>
                   <span class="refs-meta">
                     {{ m.references.shots.length }} 个镜头 · 已选
                     {{ selectedCount(m) }}/{{ m.references.shots.length }}
@@ -1704,6 +1718,8 @@ onBeforeUnmount(() => {
                 <div class="stage-head">
                   <PhNotePencil :size="14" class="stage-icon" />
                   <span class="stage-title">旁白文案</span>
+                  <span v-if="m._stale" class="card-badge stale">已失效</span>
+                  <span v-else-if="m._aiEdited" class="card-badge ai">AI 已修改</span>
                   <span v-if="m.copywriting.locked" class="stage-done">已确认</span>
                 </div>
                 <NInput
@@ -1743,6 +1759,8 @@ onBeforeUnmount(() => {
                 <div class="stage-head">
                   <PhFilmSlate :size="14" class="stage-icon" />
                   <span class="stage-title">分镜表</span>
+                  <span v-if="m._stale" class="card-badge stale">已失效</span>
+                  <span v-else-if="m._aiEdited" class="card-badge ai">AI 已修改</span>
                   <span class="stage-meta">{{ m.storyboard.shots.length }} 个镜头</span>
                   <span v-if="m.storyboard.locked" class="stage-done">已确认</span>
                 </div>
@@ -1844,6 +1862,8 @@ onBeforeUnmount(() => {
                 <div class="stage-head">
                   <PhMicrophoneStage :size="14" class="stage-icon" />
                   <span class="stage-title">音色与配乐</span>
+                  <span v-if="m._stale" class="card-badge stale">已失效</span>
+                  <span v-else-if="m._aiEdited" class="card-badge ai">AI 已修改</span>
                   <span class="stage-meta">逐条可试听</span>
                 </div>
 
@@ -2454,67 +2474,31 @@ onBeforeUnmount(() => {
             :autosize="{ minRows: 1, maxRows: 8 }"
             :placeholder="
               step >= 8
-                ? '成片已生成，可预览下载'
+                ? '成片已生成，可继续让我改，或问我问题'
                 : step === 7
-                  ? '镜头已生成，点上方「合成最终成片」'
+                  ? '说「继续」合成成片，或让我改、问我'
                   : step === 6
-                    ? '当前步骤：选择音色与配乐'
+                    ? '说「继续生成」，或让我换音色/配乐'
                     : step === 5
-                      ? '当前步骤：确认上方的分镜'
+                      ? '说「确认分镜」，或让我改某个镜头'
                       : step === 4
-                        ? '当前步骤：确认上方的旁白文案'
+                        ? '说「确认文案」，或让我改写文案'
                         : step === 3
-                          ? '当前步骤：确认上方的实景参考图'
+                          ? '说「确认参考图」，或让我换图'
                           : step === 2
-                            ? '当前步骤：确认上方的内容骨架'
+                            ? '说「确认骨架」，或让我改骨架'
                             : started
-                              ? '描述需求，Enter 发送'
+                              ? '描述需求或给我指令，Enter 发送'
                               : '描述你想做的宣传片…'
             "
-            :disabled="sending || step >= 2"
+            :disabled="sending"
             @keydown="onKeydown"
           />
           <div class="composer-foot">
             <div class="composer-tools">
-              <div ref="modelPickerRef" class="model-picker-wrap">
-                <button
-                  type="button"
-                  class="model-picker"
-                  aria-haspopup="listbox"
-                  :aria-expanded="modelMenuOpen"
-                  @click="toggleModelMenu"
-                >
-                  <span class="model-name">{{ pickedModelLabel }}</span>
-                  <PhCaretDown
-                    :size="11"
-                    class="model-caret"
-                    :class="{ open: modelMenuOpen }"
-                  />
-                </button>
-                <div
-                  v-if="modelMenuOpen"
-                  class="model-menu"
-                  role="listbox"
-                  aria-label="视频模型"
-                >
-                  <button
-                    v-for="m in MODEL_OPTIONS"
-                    :key="m.value"
-                    type="button"
-                    class="model-option"
-                    :class="{ on: m.value === pickedModel }"
-                    role="option"
-                    :aria-selected="m.value === pickedModel"
-                    @click="pickModel(m.value)"
-                  >
-                    <span>{{ m.label }}</span>
-                    <PhCheck
-                      v-if="m.value === pickedModel"
-                      :size="13"
-                      class="model-check"
-                    />
-                  </button>
-                </div>
+              <div class="agent-model-badge" title="编排 Agent 模型（后端 agent provider 固定）">
+                <PhSparkle :size="12" weight="fill" class="agent-model-icon" />
+                <span>{{ AGENT_MODEL_LABEL }}</span>
               </div>
             </div>
             <NButton
@@ -2720,7 +2704,6 @@ onBeforeUnmount(() => {
   line-height: var(--lh-body);
 }
 .answer {
-  white-space: pre-wrap;
   word-break: break-word;
   color: var(--ink-primary);
 }
@@ -3891,7 +3874,24 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 /* 新会话入口已从发送条移除：侧边栏「+」保留同一能力（AppShell） */
-/* 模型选择：DSH 那种贴在发送条左下角的轻量下拉 */
+/* 模型选择：发送条左下角展示编排 Agent 模型（固定）；视频模型在阶段①参数卡里选 */
+.agent-model-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.agent-model-icon {
+  color: var(--color-primary);
+}
+/* 旧视频模型下拉样式保留（不再使用，避免样式断档） */
 .model-picker-wrap {
   position: relative;
   flex: none;
@@ -3966,6 +3966,23 @@ onBeforeUnmount(() => {
 }
 .send-btn {
   flex: none;
+}
+
+.card-badge {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.card-badge.stale {
+  color: #b45309;
+  background: #fef3c7;
+}
+.card-badge.ai {
+  color: #7c3aed;
+  background: #ede9fe;
 }
 
 @media (max-width: 900px) {

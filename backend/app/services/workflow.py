@@ -925,8 +925,13 @@ async def _start_project(req, user: str, project=None):
         errs.append(f"scene_type 需为 {SCENE_TYPES} 或英文别名 {list(SCENE_TYPE_ALIASES)}")
     if req.aspect_ratio not in ASPECT_RATIOS:
         errs.append(f"aspect_ratio 需为 {ASPECT_RATIOS}")
-    if req.resolution not in RESOLUTIONS:
-        errs.append(f"resolution 需为 {RESOLUTIONS}")
+    # 分辨率要按「当前实际使用的视频模型」支持范围校验：fast 版最高只有 720p，
+    # 让用户在这里就看到明确原因，而不是等到生成时每个镜头都 400 失败。
+    from ..pipeline import ark_client, model_client
+    supported = ark_client.supported_resolutions(model_client.load_seedance_config())
+    if req.resolution not in supported:
+        errs.append(f"当前视频模型只支持分辨率 {supported}，不支持 {req.resolution}"
+                    "（如需 1080p 请在 experiments/config.json 把 seedance 换成标准版模型）")
     if req.video_model not in VIDEO_MODELS:
         errs.append(f"video_model 需为 {VIDEO_MODELS}")
     if errs:

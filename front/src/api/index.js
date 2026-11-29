@@ -295,6 +295,11 @@ export function streamAgentBrief(payload, opts) {
   return streamSSE('/api/agent/brief', payload, opts)
 }
 
+// 统一编排入口：项目模式下（step>=2）任意阶段的自然语言对话（回答/改卡/回退/推进）
+export function streamAgentChat(payload, opts) {
+  return streamSSE('/api/agent/chat', payload, opts)
+}
+
 // 阶段②：生成内容骨架（大纲 / 镜头需求 / 风格卡）
 export function streamAgentPlan(pid, payload = {}, opts) {
   return streamSSE(`/api/projects/${pid}/agent/plan`, payload, opts)

@@ -41,6 +41,7 @@ import {
   DEFAULT_STYLE,
   DURATION_RANGE,
   RESOLUTIONS,
+  resolutionsForModel,
   SCENE_TYPES,
   STYLE_PRESETS,
   VIDEO_MODELS,
@@ -67,6 +68,13 @@ const form = reactive({
   language: DEFAULT_LANGUAGE,
 });
 const inputDraft = useInputDraft(form, message);
+
+// 换视频模型时把不支持的分辨率一起下调（2.5→2.0 时 1080p 会被接口 400 拒绝）
+function pickVideoModel(model) {
+  form.video_model = model;
+  const allowed = resolutionsForModel(model);
+  if (!allowed.includes(form.resolution)) form.resolution = allowed[allowed.length - 1];
+}
 
 // 人群 / 风格：预设块 + 可自定义（预设定义在 constants.js，Agent 参数卡共用同一份）
 const scenePop = ref(false);
@@ -567,7 +575,7 @@ async function onSubmit() {
               <CraftSlot label="分辨率" :icon="PhTelevision" :filled="true">
                 <div class="mini-seg">
                   <button
-                    v-for="r in RESOLUTIONS"
+                    v-for="r in resolutionsForModel(form.video_model)"
                     :key="r"
                     type="button"
                     :class="{ on: form.resolution === r }"
@@ -688,7 +696,7 @@ async function onSubmit() {
                   :key="m"
                   type="button"
                   :class="{ on: form.video_model === m }"
-                  @click="form.video_model = m"
+                  @click="pickVideoModel(m)"
                 >
                   {{ m }}
                 </button>

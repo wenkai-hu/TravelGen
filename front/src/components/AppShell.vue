@@ -80,7 +80,17 @@ async function loadSessions() {
     return
   }
   try {
-    sessions.value = (await listAgentSessions()).sessions || []
+    const rows = (await listAgentSessions()).sessions || []
+    // 「+ 新会话」只是一次新建，没说话之前不该算历史。新版本后端已经不返回这种
+    // 空壳记录；这里再兜一层，后端没重启（旧版本还在把「新会话」空壳列出来）时
+    // 侧边栏也不会多出一条点开是空的「新会话」。
+    // 只过滤「能确定是空壳」的行（0 条消息、没进项目模式、没预览），
+    // 字段缺失（更旧的后端）时照常显示，避免把真会话也误伤掉。
+    sessions.value = rows.filter((s) => {
+      if (s.message_count === undefined || s.message_count === null) return true
+      const blank = !Number(s.message_count) && !s.project_id && !String(s.preview || '').trim()
+      return !blank
+    })
   } catch {
     // 会话列表是增强入口：后端旧版本/断网时静默，不影响主功能
   }

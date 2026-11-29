@@ -42,7 +42,16 @@ def _is_permanent_submit_error(err) -> bool:
 
 def _explain_submit_error(err, images, asset_ids):
     """审核类报错补上被拦的是哪张图：content[k] = 第 k 张参考图 = ordered_asset_ids[k-1]。"""
-    if not err or not images:
+    if not err:
+        return err
+    # 参数类报错（典型：分辨率超出模型能力）给出可照做的中文说明，
+    # 否则界面上就是一整串英文 JSON，用户不知道该改哪里。
+    raw = str(err)
+    if "resolution" in raw and "not valid for model" in raw:
+        return (raw + "\n→ 当前视频模型不支持这个分辨率（fast 版最高 720p）。"
+                       "请在 experiments/config.json 把 seedance 的 model 换成标准版，"
+                       "或把项目分辨率改成 720p 后重新生成。")
+    if not images:
         return err
     match = _CONTENT_INDEX.search(str(err))
     if not match:
@@ -382,6 +391,12 @@ class PipelineRunner:
                                 ratio="adaptive", resolution=None):
         from . import ark_client
         resolution = resolution or self.seedance.get("resolution", "720p")
+        # 按模型能力收敛（fast 版最高 720p）：不收敛的话每个镜头都会 400 失败。
+        resolution, downgraded = ark_client.clamp_resolution(self.seedance, resolution)
+        if downgraded:
+            project.message = (f"{self.seedance.get('model', '')} 最高支持 {resolution}，"
+                               "已按该分辨率生成")
+            project.dump()
         if any(segment.get("continuation_index", 1) > 1 for segment in segments):
             return await self._run_continuation_jobs(
                 project, segments, task, on_progress, ratio, resolution)
@@ -792,6 +807,7 @@ class PipelineRunner:
         """
         from . import ark_client
         resolution = resolution or self.seedance.get("resolution", "1080p")
+        resolution, _downgraded = ark_client.clamp_resolution(self.seedance, resolution)
 
         def _shot_duration(sh):
             return max(4, min(15, int(sh.get("duration_s") or self.seedance.get("duration", 5))))

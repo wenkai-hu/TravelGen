@@ -55,6 +55,25 @@ def _session_content_key(data):
         return repr(data)
 
 
+def session_has_content(data, project_id=None) -> bool:
+    """这条会话是否真的有内容（有用户消息 / 有答复 / 已进入项目模式）。
+
+    用来把「点了新建会话但一句话都没说」的空壳挡在会话历史之外：这类记录
+    messages 为空、也没有 project_id，列表里只会显示「新会话 刚刚」，点开是空的。
+    空壳是旧版本前端在「+ 新会话」后立刻自动保存产生的，数据里留着但不再罗列。
+    """
+    if project_id:
+        return True
+    for message in (data or {}).get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        if str(message.get("content") or "").strip():
+            return True
+        if str(message.get("answer") or "").strip():
+            return True
+    return False
+
+
 class Library:
     """项目/任务/素材的同步数据仓库。"""
 
@@ -361,12 +380,17 @@ class Library:
             return self._public_session(row)
 
     def list_sessions(self, username):
-        """列出当前用户的会话历史（按更新时间倒序，排除软删）。"""
+        """列出当前用户的会话历史（按更新时间倒序，排除软删与空壳）。
+
+        空壳 = 没说过话、也没进入项目模式的会话记录（见 session_has_content）。
+        这类记录不会被删除，只是不罗列：列表里只有真正聊过的会话。
+        """
         with Session(self.engine) as db:
             rows = db.scalars(select(AgentSessionRecord).join(User)
                 .where(User.username == username, AgentSessionRecord.deleted_at.is_(None))
                 .order_by(AgentSessionRecord.updated_at.desc(), AgentSessionRecord.id.desc())).all()
-            return [self._public_session(row) for row in rows]
+            return [self._public_session(row) for row in rows
+                    if session_has_content(row.data, row.project_id)]
 
     def get_session(self, username, sid):
         """取单条会话（含完整 data 快照）。"""

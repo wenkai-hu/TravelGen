@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from ...agent import (
     media_payload,
     public_voice_candidates,
+    run_agent_chat,
     run_brief_agent,
     run_copywriting_agent,
     run_copywriting_confirm,
@@ -77,6 +78,27 @@ async def agent_brief(req: AgentBriefRequest, user: str = Depends(get_current_us
     """
     provider = model_client.load_config()
     return _sse(run_brief_agent(provider, req.messages, req.draft))
+
+
+class AgentChatRequest(BaseModel):
+    """统一编排入口：项目模式下任意阶段的一句话。"""
+    project_id: str | None = None
+    message: str = ""
+    step: int = 1
+    history: list[dict] = Field(default_factory=list)
+
+
+@router.post("/agent/chat")
+async def agent_chat(req: AgentChatRequest, user: str = Depends(get_current_user)):
+    """统一 agent 入口：任意阶段都能自然语言对话（回答 / 改卡 / 回退 / 推进）。
+
+    无 project_id 时回退到阶段①（自然语言 → 创作参数）。"""
+    provider = model_client.load_agent_config()
+    if not req.project_id:
+        msgs = list(req.history) + [{"role": "user", "content": req.message}]
+        return _sse(run_brief_agent(provider, msgs, {}))
+    project = workflow._owned_project(req.project_id, user)
+    return _sse(run_agent_chat(provider, project, req.message, req.step, req.history))
 
 
 class AgentPlanConfirmRequest(BaseModel):

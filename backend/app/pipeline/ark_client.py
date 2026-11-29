@@ -12,6 +12,58 @@ from . import http_transport
 
 CONTENT_TYPES = {"video_url": "succeeded", "url": "succeeded"}
 
+# ── 模型能力表：分辨率支持范围 ──────────────────────────────
+# Seedance 各型号支持的分辨率不同。fast 版只开放 480p/720p，传 1080p 会被
+# 接口 400 打回（真实事故：把 seedance provider 换成 doubao-seedance-2-0-fast 后，
+# 所有镜头提交全失败，报 “resolution ... is not valid for model ... in r2v”）。
+# 这里按模型 id 前缀识别能力；config.json 的 provider 也可以用 "resolutions" 字段覆盖。
+MODEL_RESOLUTIONS = {
+    "doubao-seedance-2-0-fast": ["480p", "720p"],
+    "doubao-seedance-2-5-fast": ["480p", "720p"],
+    "doubao-seedance-2-0": ["480p", "720p", "1080p"],
+    "doubao-seedance-2-5": ["480p", "720p", "1080p"],
+}
+DEFAULT_RESOLUTIONS = ["480p", "720p", "1080p"]
+# 同一档分辨率从低到高的“降级”顺序：请求不支持时退到不高于它的最高档。
+_RESOLUTION_RANK = {"480p": 1, "720p": 2, "1080p": 3, "2k": 4}
+
+
+def _model_family(model: str) -> str:
+    """把带版本日期的模型 id 归到能力表里的家族前缀（取最长匹配）。"""
+    model = (model or "").strip().lower()
+    for key in sorted(MODEL_RESOLUTIONS, key=len, reverse=True):
+        if model.startswith(key):
+            return key
+    return ""
+
+
+def supported_resolutions(provider) -> list[str]:
+    """这个 provider（模型）实际支持的分辨率列表。"""
+    provider = provider or {}
+    configured = provider.get("resolutions")
+    if isinstance(configured, list) and configured:
+        return [str(item) for item in configured]
+    return list(MODEL_RESOLUTIONS.get(_model_family(provider.get("model", "")),
+                                      DEFAULT_RESOLUTIONS))
+
+
+def clamp_resolution(provider, requested: str | None) -> tuple[str, bool]:
+    """把请求分辨率收敛到模型支持范围内，返回 (实际使用的分辨率, 是否被降级)。
+
+    优先用请求值；不支持时退到「不高于请求值里最高的受支持档」，
+    再不行就用支持列表里最低的一档。这样换了更便宜的模型也不会整批失败。
+    """
+    supported = supported_resolutions(provider)
+    requested = (requested or "").strip()
+    if requested and requested.lower() in [s.lower() for s in supported]:
+        return requested, False
+    rank = _RESOLUTION_RANK.get(requested.lower(), 99)
+    lower = [s for s in supported if _RESOLUTION_RANK.get(s.lower(), 0) <= rank]
+    if lower:
+        return max(lower, key=lambda s: _RESOLUTION_RANK.get(s.lower(), 0)), True
+    return min(supported, key=lambda s: _RESOLUTION_RANK.get(s.lower(), 0)), True
+
+
 
 class NetworkError(Exception):
     """网络层异常（SSL EOF／超时／连接重置）。与业务失败区分：同一个请求稍后重试即可。"""
@@ -47,7 +99,11 @@ def submit(provider, prompt, duration=5, resolution="1080p", ratio="adaptive", i
     ratio 对应请求里的 aspect_ratio（官方字段名 ratio，9:16 竖屏短视频必须显式传，
     否则默认 adaptive 自适应比例）。
     images: 可选的参考图 URL/data-URI 列表（Seedance 2.0 多模态参考，role=reference_image，
-    顺序即提示词中"图片1/图片2"的编号）；None 时纯文本，与原行为一致。"""
+    顺序即提示词中"图片1/图片2"的编号）；None 时纯文本，与原行为一致。
+
+    resolution 会按模型能力自动收敛（见 clamp_resolution）：fast 版最高 720p，
+    传 1080p 会被接口 400 打回，所以这里统一下调而不是让整批镜头失败。"""
+    resolution, _downgraded = clamp_resolution(provider, resolution)
     content = [{"type": "text", "text": prompt}]
     if images:
         content += [{"type": "image_url", "image_url": {"url": u}, "role": "reference_image"}

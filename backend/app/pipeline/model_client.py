@@ -89,6 +89,11 @@ def load_config():
     return load_provider("kimi")
 
 
+def load_agent_config():
+    """返回编排 agent 的 provider（Ark deepseek-v4-pro 等）；未配置回退 kimi。"""
+    return load_provider("agent") or load_config()
+
+
 def load_seedance_config():
     """返回火山方舟 Seedance provider（视频生成）；不可用返回 None。
 

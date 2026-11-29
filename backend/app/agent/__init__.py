@@ -8,6 +8,7 @@
 阶段五 storyboard  — 分镜 + 音色/BGM
 阶段六 render      — 逐镜头生成 + 合成成片
 """
+from .conductor import run_agent_chat
 from .loop import run_brief_agent
 from .references import run_plan_agent, run_plan_confirm, run_reference_confirm
 from .stages import (
@@ -21,6 +22,7 @@ from .stages import (
 )
 
 __all__ = [
+    "run_agent_chat",
     "run_brief_agent",
     "run_plan_agent",
     "run_plan_confirm",

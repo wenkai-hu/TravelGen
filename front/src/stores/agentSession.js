@@ -15,6 +15,7 @@ import {
   refreshBgmRecommendations,
   saveAgentSession,
   streamAgentBrief,
+  streamAgentChat,
   streamAgentCopywriting,
   streamAgentCopywritingConfirm,
   streamAgentMediaConfirm,
@@ -64,6 +65,20 @@ export const step = ref(1);
 // 继续编辑时更新的是同一条记录，不会越存越多。
 export const sessionId = ref("");
 
+// 这条会话是否「真的有内容」：只有真有内容才值得成为一条会话历史。
+// 「+ 新会话」只是把现场清空，用户在这之后可能一句话都没说就切走了；
+// 这种空壳一旦落库，侧边栏每点一次「+」就多一条「新会话 刚刚」。
+// 判据和「首屏引导 → 正常对话」一致：有用户消息（或已有答复），或已进入项目模式。
+// （空 assistant 占位 / 只有流式思考块不算——那必然伴随一条用户消息或项目。）
+export function sessionHasContent() {
+  if (projectId.value) return true;
+  return messages.value.some(
+    (m) =>
+      String(m?.content || "").trim() !== "" ||
+      String(m?.answer || "").trim() !== "",
+  );
+}
+
 let seq = 0;
 const uid = () => `m${Date.now()}_${seq++}`;
 
@@ -110,9 +125,27 @@ function sessionPayload() {
 // 不记这份基准，就会出现「只是点开看一眼，后端 updated_at 变『刚刚』、列表跳位」。
 let syncedSnapshot = "";
 
+// 指纹里要忽略的瞬时字段：和后端 _SESSION_TRANSIENT_KEYS 一一对应。
+// 打开历史会话 / 刷新恢复时前端会把这些抹平再回填（running→false、补 editing:false
+// 等），内容其实一点没变；不忽略的话，恢复后算出的指纹和落库时的对不上，
+// 于是「只是刷新一下 / 点一下新会话」都会把同一份内容重新 PUT 一遍。
+const TRANSIENT_KEYS = new Set(["running", "editing", "editBuf", "open", "startedAt"]);
+
+function stripTransient(value) {
+  if (Array.isArray(value)) return value.map(stripTransient);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (!TRANSIENT_KEYS.has(k)) out[k] = stripTransient(v);
+    }
+    return out;
+  }
+  return value;
+}
+
 function payloadKey(payload) {
   try {
-    return JSON.stringify(payload);
+    return JSON.stringify(stripTransient(payload));
   } catch {
     return "";
   }
@@ -133,6 +166,9 @@ function markSessionSynced() {
 // 把当前会话同步到后端。会话历史是增强能力：失败静默，绝不影响正在进行的流式对话。
 async function pushToBackend() {
   if (!sessionId.value || typeof window === "undefined") return;
+  // 空会话不写后端：否则「+ 新会话」后那次自动保存就会凭空创建一条「新会话」记录。
+  // 不更新 syncedSnapshot —— 等真有第一条消息时指纹自然对不上，照常落库。
+  if (!sessionHasContent()) return;
   const payload = sessionPayload();
   const key = payloadKey(payload);
   if (key && key === syncedSnapshot) return;
@@ -208,6 +244,32 @@ export function applyMedia(m, data) {
   // 之前选的音色被删掉了：退回项目当前音色 / 第一条预设，避免确认时提交空选择。
   if (!m.media._voice_id) {
     m.media._voice_id = currentVoiceId || voices[0]?.voice_id || "";
+  }
+}
+
+// ── 卡片层级与「改了上游 → 下游标失效」 ──
+const CARD_ORDER = {
+  params: 1, plan: 2, references: 3, copywriting: 4,
+  storyboard: 5, media: 6, segments: 7, finalVideo: 8,
+};
+
+// 找到「持有某张卡」的那条 assistant 消息（改卡事件要更新它，而不是新起一张卡）。
+function cardOwner(kind) {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const m = messages.value[i];
+    if (m.role === "assistant" && m[kind]) return m;
+  }
+  return null;
+}
+
+// 上游卡被改/回退后，把比它更靠后的卡标成「已失效」。
+function markDownstreamStale(card) {
+  const base = CARD_ORDER[card] || 0;
+  for (const m of messages.value) {
+    if (m.role !== "assistant") continue;
+    for (const key of ["plan", "references", "copywriting", "storyboard", "media", "segmentResults", "finalVideo"]) {
+      if (m[key] && (CARD_ORDER[key] || 0) > base) m._stale = true;
+    }
   }
 }
 
@@ -345,6 +407,55 @@ export function handleEvent(m, ev) {
     case "final":
       m.finalVideo = ev.video || {};
       break;
+    case "card_updated": {
+      const owner = cardOwner(ev.card);
+      if (!owner) break;
+      if (ev.card === "media") {
+        applyMedia(owner, ev);
+      } else if (ev.card === "plan") {
+        owner.plan = {
+          outline: (ev.outline || []).map((o) => ({ ...o })),
+          shots: (ev.shots || []).map((s) => ({ ...s })),
+          style: { tone: "", people: "", ...(ev.style || {}) },
+          duration_s: ev.duration_s || 0,
+          dirty: true,
+          locked: false,
+        };
+      } else if (ev.card === "copywriting") {
+        owner.copywriting = {
+          text: ev.text || "",
+          titles: ev.titles || [],
+          paragraphs: ev.paragraphs || [],
+          locked: false,
+        };
+      } else if (ev.card === "storyboard") {
+        owner.storyboard = {
+          theme: ev.theme || "",
+          shots: (ev.shots || []).map((s) => ({ ...s, camera: { ...(s.camera || {}) } })),
+          locked: false,
+        };
+      }
+      owner._aiEdited = ev.summary || "已按你的要求修改";
+      markDownstreamStale(ev.card);
+      break;
+    }
+    case "rollback": {
+      step.value = ev.to || step.value;
+      const cardByStep = { 2: "plan", 3: "references", 4: "copywriting", 5: "storyboard", 6: "media" };
+      const card = cardByStep[ev.to];
+      if (card) {
+        const owner = cardOwner(card);
+        if (owner?.[card]) {
+          if (card !== "media") owner[card].locked = false;
+        }
+        if (owner) {
+          owner._stale = false;
+          owner._aiEdited = "";
+        }
+        markDownstreamStale(card);
+      }
+      break;
+    }
     case "done":
       m.running = false;
       for (const b of m.blocks) b.running = false;
@@ -458,6 +569,28 @@ export async function sendMessage(text) {
         { onEvent },
       ),
     "brief",
+  );
+}
+
+// 项目模式下（step>=2）的自然语言对话：统一走 /api/agent/chat（编排者循环）。
+export async function sendAgentMessage(text) {
+  const content = String(text ?? inputText.value).trim();
+  if (!content || sending.value || !projectId.value) return;
+  // 只带最近 20 条对话文本；卡片全文由后端从项目里按需读取，避免上下文爆炸。
+  const prior = visibleHistory().slice(-20);
+  inputText.value = "";
+  ensureSessionId();
+  messages.value.push({ id: uid(), role: "user", content });
+  const assistant = makeAssistant();
+  messages.value.push(assistant);
+  await streamInto(
+    assistant,
+    (onEvent) =>
+      streamAgentChat(
+        { project_id: projectId.value, message: content, step: step.value, history: prior },
+        { onEvent },
+      ),
+    "chat",
   );
 }
 
@@ -954,8 +1087,11 @@ export function resetSession({ force = false } = {}) {
   step.value = 1;
   customVoiceBusy.value = false;
   voiceUploadBusy.value = false;
-  // 新会话 = 一条新记录：旧会话已在 saveNow 里落库，这里换 id 才不会继续往旧记录里追加。
-  sessionId.value = newSessionId();
+  // 新会话 = 一条新记录，但 id 是「惰性」的：等真有第一条消息（sendMessage/sendAgentMessage）
+  // 再生成。这里立刻分配 id 的话，紧接着那次空快照自动保存就会凭空写出一条空记录
+  // ——「每点一次 + 就多一条新会话」就是这么来的。
+  // 旧会话已在 saveNow 里落库，清空 id 也保证后续内容不会追加到旧记录里。
+  sessionId.value = "";
   syncedSnapshot = "";
   clearStored();
 }
@@ -1114,15 +1250,16 @@ hydrate();
 // 页面加载后补一次后端同步：beforeunload 里的 fire-and-forget 可能没发出去，
 // 这里用 sessionStorage 恢复出来的现场把会话记录对齐到后端（幂等，失败静默）。
 // 上次成功落库的内容和恢复出来的一模一样时就不用再写：刷新页面不算一次「新活动」。
+// 基线要读回内存（syncedSnapshot），不能只在下面比较一次：否则刷新后任何一次
+// saveNow（比如点「+ 新会话」前把旧会话落下）都会把没变过的内容重新 PUT 一遍。
 if (typeof window !== "undefined" && sessionId.value) {
-  const key = payloadKey(sessionPayload());
-  let synced = "";
   try {
-    synced = sessionStorage.getItem(SYNCED_KEY) || "";
+    syncedSnapshot = sessionStorage.getItem(SYNCED_KEY) || "";
   } catch {
-    /* 隐私模式等场景：当作没同步过，照常补一次 */
+    syncedSnapshot = ""; // 隐私模式等场景：当作没同步过，照常补一次
   }
-  if (!key || key !== synced) pushToBackend();
+  const key = payloadKey(sessionPayload());
+  if (!key || key !== syncedSnapshot) pushToBackend();
 }
 
 watch([messages, draft, inputText, pickedModel], scheduleSave, { deep: true });

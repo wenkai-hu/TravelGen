@@ -21,8 +21,17 @@ export const SCENE_TYPES = [
 
 export const ASPECT_RATIOS = ['9:16', '16:9', '1:1']
 export const RESOLUTIONS = ['720p', '1080p']
-// 2.0 只作为界面展示选项；实际视频生成统一走配置里的 Seedance 2.5。
+// 视频模型及各自支持的分辨率（fast 版最高 720p，1080p 会被接口 400 拒绝）。
+// 与后端 backend/app/pipeline/ark_client.py 的 MODEL_RESOLUTIONS 保持一致；
+// 真正生效的模型仍以 experiments/config.json 为准，这里是展示与前端校验用。
 export const VIDEO_MODELS = ['seedance-2.5', 'seedance-2.0']
+export const VIDEO_MODEL_RESOLUTIONS = {
+  'seedance-2.5': ['720p', '1080p'],
+  'seedance-2.0': ['480p', '720p'],
+}
+export function resolutionsForModel(videoModel) {
+  return VIDEO_MODEL_RESOLUTIONS[videoModel] || RESOLUTIONS
+}
 
 // 时长：与后端 schemas.py Field(60, ge=15, le=120) 对齐
 export const DURATION_RANGE = { min: 15, max: 120, default: 60 }
