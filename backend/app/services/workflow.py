@@ -10,6 +10,7 @@ import asyncio
 import copy
 import logging
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -78,10 +79,33 @@ def _get_task(tid: str):
     return task
 
 
+# 状态机内部用英文状态名，用户界面上应该说人话：409 的 message 会直接显示在对话框里
+STATUS_LABELS = {
+    "draft": "草稿",
+    "planning": "正在生成内容骨架",
+    "planning_brief": "正在生成内容骨架",
+    "waiting_brief_confirm": "等待确认内容骨架",
+    "searching_references": "正在检索实景图",
+    "waiting_reference_confirm": "等待确认实景图",
+    "analyzing_references": "正在分析参考图",
+    "waiting_quick_storyboard": "等待生成分镜",
+    "copywriting": "正在写旁白文案",
+    "waiting_confirm": "等待确认文案",
+    "storyboarding": "正在生成分镜",
+    "plan_confirmed": "方案已确认",
+    "waiting_storyboard_confirm": "等待确认分镜",
+    "generating": "正在生成镜头",
+    "video_ready": "镜头已生成",
+    "composing": "正在合成成片",
+    "completed": "已完成",
+    "failed": "上次执行失败（可重试）",
+}
+
+
 def _state_guard(project: P.Project, allowed: set, op: str):
     if project.status not in allowed:
-        _err(409, "invalid_state",
-             f"{op} 需项目处于 {sorted(allowed)}，当前 {project.status}")
+        current = STATUS_LABELS.get(project.status, project.status)
+        _err(409, "invalid_state", f"当前状态「{current}」，现在还不能{op}。请先完成前面的步骤。")
 
 
 def _find_shot(project: P.Project, shot_id: int) -> dict:
@@ -120,9 +144,65 @@ def _invalidate_render(project: P.Project):
 
 # ---- 后台协程（try/finally 落盘，重启不丢） ----
 
+# 正在生成骨架的项目：同一项目只允许跑一份。
+# 事故复盘：项目创建时后台已经在生成骨架，Agent 那边等超时后又自己生成了一份，
+# 两份并发的 LLM 产出互相覆盖 —— 用户看到的骨架是 8 个镜头，几分钟后项目里变成 7 个
+# （措辞也完全不同），于是搜图只按 7 个镜头走。单飞 + 「有骨架就不再生成」是根因修复。
+BRIEF_JOBS: dict[str, asyncio.Task] = {}
+
+
+def start_plan_brief(project: P.Project) -> asyncio.Task:
+    """启动骨架生成任务，并保证同一项目同时只有一个在跑。"""
+    existing = BRIEF_JOBS.get(project.project_id)
+    if existing is not None and not existing.done():
+        return existing
+    task = asyncio.create_task(_run_plan_brief(project))
+    BRIEF_JOBS[project.project_id] = task
+    task.add_done_callback(
+        lambda _task, pid=project.project_id: BRIEF_JOBS.pop(pid, None)
+    )
+    return task
+
+
+async def await_plan_brief(project: P.Project, timeout: float = 300.0):
+    """等这个项目正在跑的骨架生成结束（只等，不重复生成）。"""
+    task = BRIEF_JOBS.get(project.project_id)
+    if task is not None and not task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+        return
+    deadline = time.monotonic() + timeout
+    while project.status == "planning_brief" and time.monotonic() < deadline:
+        await asyncio.sleep(1)
+
+
+async def ensure_plan_brief(project: P.Project):
+    """确保项目有骨架：已有就什么都不做；正在生成就等它；都没有才自己生成一份。"""
+    if (project.planning or {}).get("shot_wishlist"):
+        return
+    task = BRIEF_JOBS.get(project.project_id)
+    if task is not None and not task.done():
+        await await_plan_brief(project)
+        return
+    # 走单飞入口再等它：并发的两个请求也只会有一份生成任务
+    task = start_plan_brief(project)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        pass
+
+
 async def _run_plan_brief(project: P.Project):
     """阶段①：Director 生成内容骨架（outline + 风格卡 + 镜头需求清单），待用户确认。"""
     try:
+        if (project.planning or {}).get("shot_wishlist"):
+            # 已经确认过骨架（用户可能还改过镜头）就不要再生成：重新生成会把镜头数
+            # 和内容整份换掉，后续搜图/分镜全跟着错位。要重做必须显式清空骨架。
+            log.warning("项目 %s 已有骨架（%d 个镜头），跳过重复生成",
+                        project.project_id, len(project.planning["shot_wishlist"]))
+            return
         project.status, project.progress, project.message = "planning_brief", 3, "生成创作方案与镜头需求"
         project.dump()
         await runner.generate_brief(project)
@@ -170,9 +250,23 @@ def align_brief(project: P.Project, patch) -> dict:
     # 交给后台搜图任务重新生成 —— 不在请求里同步调 LLM，避免超时。
     if patch.shots:
         by_index = {s.get("shot_index"): s for s in wishlist}
+        added = []
         for sp in patch.shots:
             target = by_index.get(sp.shot_index)
             if target is None:
+                # 卡片上有、后端没有：以「用户看到并确认的骨架」为准补上。
+                # 这道兜底很关键 —— 骨架曾被并发生成覆盖时（卡片 8 个镜头、后端只剩 7 个），
+                # 用户再点一次确认就能把丢掉的那个镜头找回来，而不是被静默丢掉。
+                target = {
+                    "shot_index": sp.shot_index,
+                    "subject": sp.subject or "",
+                    "shot_size": sp.shot_size or "",
+                    "time_of_day": sp.time_of_day or "",
+                    "search_queries": [],
+                }
+                wishlist.append(target)
+                by_index[sp.shot_index] = target
+                added.append(sp.shot_index)
                 continue
             changed = False
             for field in ("subject", "time_of_day", "shot_size"):
@@ -182,6 +276,10 @@ def align_brief(project: P.Project, patch) -> dict:
                     changed = True
             if changed:
                 target["search_queries"] = []
+        if added:
+            wishlist.sort(key=lambda s: s.get("shot_index") or 0)
+            log.warning("项目 %s 的骨架补回了 %s 号镜头（卡片比后端多）",
+                        project.project_id, sorted(added))
 
     # 应用风格卡修改
     if patch.style:
@@ -217,6 +315,19 @@ async def _run_plan(project: P.Project):
         project.status, project.message = "failed", f"生成方案失败｜{type(e).__name__}: {e}"
     finally:
         project.dump()
+
+
+def _voice_failure_message(detail: str) -> str:
+    """把 Seedance 原始报错翻译成用户能照做的中文；原始 detail 另存在 task.result。"""
+    if voice_sample_pipeline.is_policy_error(detail):
+        return ("Seedance 因内容/版权策略拒绝了这条音色样本。"
+                "描述涉及未成年人、名人或影视/动漫角色声线、受版权保护的声音时容易触发；"
+                "请改成成年人的原创音色描述后重新生成。")
+    if "Timeout" in detail or "超时" in detail:
+        return "音色样本生成超时，请稍后重新生成。"
+    if "Network" in detail or "网络" in detail:
+        return "查询音色任务时网络异常，请稍后重新生成。"
+    return detail
 
 
 async def _run_voice_task(project: P.Project, task: P.VoiceTask):
@@ -259,8 +370,12 @@ async def _run_voice_task(project: P.Project, task: P.VoiceTask):
         task.result = result
         task.status, task.progress, task.message = "completed", 100, "自定义音色候选已生成，请试听确认"
     except Exception as exc:
-        task.status, task.error = "failed", f"{type(exc).__name__}: {exc}"
+        detail = f"{type(exc).__name__}: {exc}"
+        task.status = "failed"
+        task.error = _voice_failure_message(detail)
         task.message = "自定义音色生成失败"
+        # 原始错误码 / 请求 id 保留在结果里供日志排查，不直接糊到界面上
+        task.result = {**(task.result or {}), "error_detail": detail}
     finally:
         task.dump()
 
@@ -451,9 +566,13 @@ def _register_user_candidates(project: P.Project) -> None:
     ]
 
 
-async def _vlm_screen(project: P.Project, provider, candidates: list[dict]) -> list[dict]:
-    """对候选图做 VLM 质量筛选（quality.verdict），只保留 pass 的。"""
-    semaphore = asyncio.Semaphore(6)
+async def _vlm_screen(project: P.Project, provider, candidates: list[dict],
+                      semaphore: asyncio.Semaphore | None = None) -> list[dict]:
+    """对候选图做 VLM 质量筛选（quality.verdict），只保留 pass 的。
+
+    semaphore 由调用方传入时可跨镜头共用：多个镜头同时筛选时，避免总并发翻倍把模型打满。
+    """
+    semaphore = semaphore or asyncio.Semaphore(6)
 
     async def screen_one(candidate):
         async with semaphore:
@@ -465,6 +584,10 @@ async def _vlm_screen(project: P.Project, provider, candidates: list[dict]) -> l
                 quality = (obs.get("analysis") or {}).get("quality") or {}
                 if quality.get("verdict") == "reject":
                     return None
+                # 图片已经下载到本地缓存；记下静态 URL，前端优先用它
+                # （千帆原图有防盗链，直接引用常常加载不出来）
+                if asset.get("cached_url"):
+                    candidate["cached_url"] = asset["cached_url"]
                 return candidate
             except Exception:
                 return None  # 下载/分析失败也剔除，避免坏图进候选
@@ -473,8 +596,32 @@ async def _vlm_screen(project: P.Project, provider, candidates: list[dict]) -> l
     return [c for c, kept in zip(candidates, results) if kept]
 
 
-async def _run_reference_search(project: P.Project):
-    """按内容骨架的镜头需求分别搜图 → VLM 质量筛选 → 不足 6 张自动补搜一轮。"""
+# 按镜头并行搜图：千帆的额度按「请求次数」算，并发不等于多花钱，但别把对端打爆。
+SHOT_CONCURRENCY = 3
+# VLM 筛选总并发（各镜头共用）：原来是每个镜头内部 6 路、镜头之间串行，
+# 现在镜头并行了，总并发仍压在 8 路以内，避免触发模型侧限流。
+VLM_CONCURRENCY = 8
+# 单个镜头期望筛出的候选数，不足则换一批 query 补搜。
+PER_SHOT_TARGET = 6
+
+
+async def _run_reference_search(project: P.Project, note: dict | None = None):
+    """按内容骨架的镜头需求分别搜图 → VLM 质量筛选 → 不足 6 张自动补搜一轮。
+
+    note 是给心跳用的可变字典：这里把「已处理几个镜头 / 已筛出多少张」写进去，
+    由 _run_with_heartbeat 拼进 progress 事件，用户能看出任务在推进。
+
+    两条硬性要求（之前踩过坑）：
+    1. 任何同步网络调用（LLM 生成搜索词、千帆搜图）都必须走线程池。直接在这里调
+       会阻塞事件循环，心跳被拖成几十秒一跳，前端就看到秒数从 32 直接跳到 65。
+    2. 镜头之间并行（有上限），否则 8 个镜头×(搜图+VLM 筛选+补搜) 串起来要好几分钟，
+       表现就是「一直卡在检索实景图」。
+    """
+    note = note if note is not None else {}
+
+    def say(text: str):
+        note["text"] = text
+
     try:
         provider = model_client.load_image_search_config()
         vlm_provider = model_client.load_vlm_config()
@@ -483,29 +630,88 @@ async def _run_reference_search(project: P.Project):
         city = project.request.get("city", "")
         location = project.request.get("location", "")
         shots = (project.planning or {}).get("shot_wishlist") or []
-        # 用户改过骨架的镜头，其 search_queries 被清空，这里在后台重新生成（不阻塞请求）
-        for shot in shots:
-            if not shot.get("search_queries"):
-                shot["search_queries"] = reference_search.regenerate_shot_queries(city, location, shot)
+        # 用户改过骨架的镜头，其 search_queries 被清空，这里补生成（同步 LLM，必须进线程池）
+        missing = [shot for shot in shots if not shot.get("search_queries")]
+        if missing:
+            say(f"正在生成 {len(missing)} 个镜头的搜索词")
+            regenerated = await asyncio.gather(*(
+                asyncio.to_thread(reference_search.regenerate_shot_queries, city, location, shot)
+                for shot in missing))
+            for shot, queries in zip(missing, regenerated):
+                shot["search_queries"] = queries
 
-        candidates = []
+        total, done, found = len(shots), 0, 0
+        counter = asyncio.Lock()
+        # 没拿到任何候选的镜头（搜不到 / 全被 VLM 判掉 / 搜索报错）：最后要报给用户，
+        # 否则界面上只看到 N-1 组图，会以为「少搜了一个镜头」却不知道为什么。
+        empty_shots: list[int] = []
+        failed_shots: list[int] = []
+
+        async def search_one_shot(shot: dict, vlm_slot: asyncio.Semaphore) -> list[dict]:
+            nonlocal done, found
+            batch = await asyncio.to_thread(
+                reference_search.search_shot_images, provider, city, location, shot,
+                PER_SHOT_TARGET)
+            passed = (await _vlm_screen(project, vlm_provider, batch, vlm_slot)
+                      if vlm_provider else batch)
+            # 不足 6 张：换一批 query 补搜一轮（同样走线程池）
+            if len(passed) < PER_SHOT_TARGET:
+                shot2 = dict(shot)
+                shot2["search_queries"] = await asyncio.to_thread(
+                    reference_search.regenerate_shot_queries, city, location, shot)
+                extra = await asyncio.to_thread(
+                    reference_search.search_shot_images, provider, city, location, shot2,
+                    PER_SHOT_TARGET - len(passed))
+                passed += (await _vlm_screen(project, vlm_provider, extra, vlm_slot)
+                           if vlm_provider else extra)
+            async with counter:
+                done += 1
+                found += len(passed)
+                if not passed:
+                    index = shot.get("shot_index")
+                    if index is not None and index not in empty_shots:
+                        empty_shots.append(index)
+                detail = f"已处理 {done}/{total} 个镜头 · 已筛出 {found} 张"
+                if empty_shots:
+                    detail += f"（镜头 {sorted(empty_shots)} 暂无结果）"
+                say(detail)
+            return passed
+
+        candidates: list[dict] = []
         if provider:
             if shots:
-                for shot in shots:
-                    batch = await asyncio.to_thread(
-                        reference_search.search_shot_images, provider, city, location, shot, 6)
-                    passed = await _vlm_screen(project, vlm_provider, batch) if vlm_provider else batch
-                    # 不足 6 张：换一批 query 补搜一轮
-                    if len(passed) < 6:
-                        shot2 = dict(shot)
-                        shot2["search_queries"] = reference_search.regenerate_shot_queries(city, location, shot)
-                        extra = await asyncio.to_thread(
-                            reference_search.search_shot_images, provider, city, location, shot2,
-                            6 - len(passed))
-                        passed += await _vlm_screen(project, vlm_provider, extra) if vlm_provider else extra
-                    candidates.extend(passed)
+                shot_slot = asyncio.Semaphore(SHOT_CONCURRENCY)
+                vlm_slot = asyncio.Semaphore(VLM_CONCURRENCY)
+
+                async def guarded(shot):
+                    async with shot_slot:
+                        try:
+                            return await search_one_shot(shot, vlm_slot)
+                        except Exception as exc:  # noqa: BLE001
+                            index = shot.get("shot_index")
+                            if index is not None:
+                                failed_shots.append(index)
+                                if index not in empty_shots:
+                                    empty_shots.append(index)
+                            raise exc
+
+                say(f"开始按 {total} 个镜头检索")
+                results = await asyncio.gather(*(guarded(shot) for shot in shots),
+                                               return_exceptions=True)
+                for shot, result in zip(shots, results):
+                    if isinstance(result, BaseException):
+                        log.warning("镜头 %s 搜图失败（已跳过该镜头）：%s",
+                                    shot.get("shot_index"), result)
+                    else:
+                        candidates.extend(result)
+                # 全挂才整体失败；个别镜头失败不影响其它镜头出图
+                if not candidates:
+                    first_error = next((r for r in results if isinstance(r, BaseException)), None)
+                    if first_error is not None:
+                        raise first_error
             else:
                 # 兜底：无 shot_wishlist（demo/异常）退回地点级搜索
+                say("按地点检索实景图")
                 candidates = await asyncio.to_thread(
                     reference_search.search_images, provider, city, location,
                     project.request.get("theme", ""))
@@ -523,6 +729,7 @@ async def _run_reference_search(project: P.Project):
         # 则不注入；素材库不可用时静默跳过，不影响千帆/手动候选。
         if P.STORAGE is not None:
             try:
+                say("正在从素材库召回相似实景图")
                 library_images = await asyncio.to_thread(
                     P.STORAGE.images_for_retrieval, project.username)
                 existing_urls = {c.get("image_url") for c in project.reference_candidates}
@@ -538,6 +745,15 @@ async def _run_reference_search(project: P.Project):
             raise RuntimeError("没有搜索到图片候选，请检查百度千帆配置或换一个更具体的景点名称")
         project.status, project.progress = "waiting_reference_confirm", 10
         project.message = f"已按镜头需求搜图并筛选，共 {len(project.reference_candidates)} 张候选，请确认真实景点图片"
+        # 个别镜头没结果要明说：否则界面上只有 N-1 组图，用户会以为少搜了一个镜头
+        if empty_shots:
+            missing = sorted(set(empty_shots))
+            summary = (f"镜头 {'、'.join(str(i) for i in missing)} 没有检索到可用图片，"
+                       "可以在选图卡里单独补搜或上传自己的照片")
+            project.message = f"{project.message}（{summary}）"
+            note["text"] = summary
+            log.warning("项目 %s 有 %d 个镜头没拿到候选：%s",
+                        project.project_id, len(missing), missing)
     except Exception as e:
         project.status = "failed"
         project.message = f"搜索景点图片失败｜{type(e).__name__}: {e}"
@@ -545,8 +761,10 @@ async def _run_reference_search(project: P.Project):
         project.dump()
 
 
-async def _run_reference_analysis(project: P.Project, selected: list[dict]):
+async def _run_reference_analysis(project: P.Project, selected: list[dict],
+                                  note: dict | None = None):
     """缓存用户确认图片 → 逐图 VLM → PlaceVisualProfile → 启动原 Plan 流程。"""
+    note = note if note is not None else {}
     provider = model_client.load_vlm_config()
     try:
         if not provider:
@@ -555,8 +773,11 @@ async def _run_reference_analysis(project: P.Project, selected: list[dict]):
         project.dump()
 
         semaphore = asyncio.Semaphore(3)
+        analyze_done = 0
+        analyze_lock = asyncio.Lock()
 
         async def analyze_one(candidate):
+            nonlocal analyze_done
             async with semaphore:
                 try:
                     asset = await asyncio.to_thread(
@@ -569,8 +790,14 @@ async def _run_reference_analysis(project: P.Project, selected: list[dict]):
                     asset["observation"] = await asyncio.to_thread(
                         vlm_client.analyze_image, provider, asset["local_path"])
                     asset["analysis_status"] = "completed"
+                    async with analyze_lock:
+                        analyze_done += 1
+                        note["text"] = f"已理解 {analyze_done}/{len(selected)} 张参考图"
                     return asset, None
                 except Exception as exc:
+                    async with analyze_lock:
+                        analyze_done += 1
+                        note["text"] = f"已理解 {analyze_done}/{len(selected)} 张参考图"
                     return None, f"{type(exc).__name__}: {exc}"
 
         results = await asyncio.gather(*(analyze_one(candidate) for candidate in selected))
@@ -714,9 +941,35 @@ async def _start_project(req, user: str, project=None):
     P.PROJECTS[pid] = project
     project.status, project.progress, project.message = "planning_brief", 2, "正在生成创作方案与镜头需求"
     project.dump()
-    asyncio.create_task(_run_plan_brief(project))
+    # 走单飞入口：后面 /agent/plan 只会等这一份，不会另起一份覆盖它
+    start_plan_brief(project)
     return {"project_id": pid, "status": "planning_brief", "progress": 2,
             "message": "正在生成创作方案与镜头需求"}
+
+
+def retry_job(project: P.Project):
+    """失败项目重试时该跑哪个协程 → (目标状态, 协程 | None)。
+
+    重点：骨架（shot_wishlist）已经有了就绝不再重新生成。
+    真实事故：项目在搜图阶段因千帆 429 失败（有骨架、没有候选），重试走进了
+    「重新生成骨架」分支，把用户已经确认的 8 个镜头整份换成新生成的 7 个，
+    之后的搜图自然只按 7 个镜头走，和对话里那张 8 镜头的骨架卡对不上。
+    """
+    has_brief = bool((project.planning or {}).get("shot_wishlist"))
+    stage = project.interrupted_stage
+    if stage == "storyboarding" or (
+        project.copywriting and not project.storyboard.get("scenes")
+    ):
+        return "storyboarding", _run_storyboard(project)
+    if stage in ("planning", "copywriting") or project.reference_assets:
+        if project.request.get("mode") == "quick":
+            return "waiting_quick_storyboard", None
+        return "copywriting", _run_copywriting(project)
+    if not has_brief:
+        # 骨架没生成出来（或生成被打断）：从头生成骨架
+        return "planning_brief", _run_plan_brief(project)
+    # 骨架已在：只重跑搜图，不动骨架
+    return "searching_references", _run_reference_search(project)
 
 
 async def _run_bgm_recommendations(project: P.Project, plan_version: int,

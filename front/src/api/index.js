@@ -249,6 +249,133 @@ export function searchKb(q, topK = 5) {
   return request(`/api/kb/search?q=${encodeURIComponent(q)}&top_k=${topK}`)
 }
 
+// ── Agent 对话（SSE 流式） ──
+// 三个阶段的接口共用同一个事件流读取器；onEvent 逐条接收事件对象。
+async function streamSSE(path, payload, { onEvent, signal } = {}) {
+  const token = getToken()
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (!res.ok) {
+    let data = null
+    try { data = await res.json() } catch { /* ignore */ }
+    const err = new Error(data?.detail?.message || `请求失败 (${res.status})`)
+    err.status = res.status
+    err.code = data?.detail?.code
+    throw err
+  }
+  if (!res.body) throw new Error('当前浏览器不支持流式响应')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const raw = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 2)
+      if (!raw.startsWith('data:')) continue
+      const data = raw.slice(5).trim()
+      if (data === '[DONE]') return
+      try { onEvent?.(JSON.parse(data)) } catch { /* 忽略坏行 */ }
+    }
+  }
+}
+
+// 阶段①：自然语言需求 → 创作参数
+export function streamAgentBrief(payload, opts) {
+  return streamSSE('/api/agent/brief', payload, opts)
+}
+
+// 阶段②：生成内容骨架（大纲 / 镜头需求 / 风格卡）
+export function streamAgentPlan(pid, payload = {}, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/plan`, payload, opts)
+}
+
+// 阶段②-确认：应用骨架修改 → 检索实景图 → 输出选图卡
+export function streamAgentPlanConfirm(pid, patch, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/plan/confirm`, patch, opts)
+}
+
+// 阶段③：骨架 → 检索实景图 → 输出按镜头分组的选图卡
+export function streamAgentReferences(pid, payload = {}, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/references`, payload, opts)
+}
+
+// 阶段③-确认：分析参考图并生成文案
+export function streamAgentReferenceConfirm(pid, selection, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/references/confirm`, { selection }, opts)
+}
+
+// 阶段④：读取文案（幂等，供刷新恢复）
+export function streamAgentCopywriting(pid, payload = {}, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/copywriting`, payload, opts)
+}
+
+// 阶段④-确认：应用文案 → 生成分镜 → 输出分镜卡
+export function streamAgentCopywritingConfirm(pid, text, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/copywriting/confirm`, { text }, opts)
+}
+
+// 阶段⑤-确认：应用分镜修改 → 输出音色/配乐卡
+export function streamAgentStoryboardConfirm(pid, shots, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/storyboard/confirm`, { shots }, opts)
+}
+
+// 阶段⑥：音色/配乐卡数据（幂等）。刷新页面、上传音色后重新拉取预设/音色库/候选。
+export function getAgentMedia(pid) {
+  return request(`/api/projects/${pid}/agent/media`)
+}
+
+// 阶段⑥：只轮询自定义音色候选（生成样本时每 2.5s 调用，比整张卡轻）。
+export function getAgentVoiceCandidates(pid) {
+  return request(`/api/projects/${pid}/agent/voice-candidates`)
+}
+
+// 阶段⑥-确认：应用音色/BGM → 生成全部镜头（轮询）→ video_ready
+export function streamAgentMediaConfirm(pid, payload, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/media/confirm`, payload, opts)
+}
+
+// 阶段⑦：合成成片 → 输出成片卡
+export function streamAgentRender(pid, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/render`, {}, opts)
+}
+
+// ── Agent 会话历史（服务端落库，供侧边栏罗列与回看） ──
+// 会话 id 由前端生成（s_ 前缀），PUT 幂等 upsert；data 是 messages+draft+step+picked_model 快照。
+export function saveAgentSession(sid, { title, status, project_id, data }) {
+  return request(`/api/agent/sessions/${sid}`, {
+    method: 'PUT',
+    body: JSON.stringify({ title, status, project_id, data }),
+  })
+}
+export function listAgentSessions() {
+  return request('/api/agent/sessions')
+}
+export function getAgentSession(sid) {
+  return request(`/api/agent/sessions/${sid}`)
+}
+// 手动重命名：后端会记 title_locked，之后自动同步不会把名字改回去
+export function renameAgentSession(sid, title) {
+  return request(`/api/agent/sessions/${sid}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  })
+}
+export function deleteAgentSession(sid) {
+  return request(`/api/agent/sessions/${sid}`, { method: 'DELETE' })
+}
+
+
 // 登录注册（/api/auth/*，后端 backend/app/api/routes/auth.py）
 // 注册策略：生产环境要求邀请码，本地调试可关闭（由后端 /api/auth/registration-policy 返回）
 export async function getAuthPolicy() {

@@ -4,6 +4,7 @@
 读 experiments/config.json（含各家 API Key，gitignore 不入库）；
 文件不存在或环境变量 TRAVELGEN_MOCK=1 时返回 None，上层走 demo 模式（回放 Phase 3 成果）。
 """
+import asyncio
 import json, os, time, urllib.request, urllib.error
 
 from . import http_transport
@@ -89,7 +90,13 @@ def load_config():
 
 
 def load_seedance_config():
-    """返回火山方舟 Seedance provider（视频生成）；不可用返回 None。"""
+    """返回火山方舟 Seedance provider（视频生成）；不可用返回 None。
+
+    TRAVELGEN_DISABLE_VIDEO=1 强制走模拟视频生成（占位视频），用于本地联调与测试，
+    避免调用真实 Seedance 产生费用。
+    """
+    if os.environ.get("TRAVELGEN_DISABLE_VIDEO") == "1":
+        return None
     return load_provider("seedance")
 
 
@@ -145,3 +152,154 @@ def call_model(provider, messages, temperature=None, *, raise_on_error=False):
                     message = "模型接口连接失败或超时，请检查网络与服务状态"
                 raise ModelCallError(message) from None
             return None
+
+
+def call_model_full(provider, messages, tools=None, temperature=None, *, raise_on_error=False):
+    """带工具调用（function calling）的完整返回。
+
+    返回 choices[0].message 字典，包含 content / tool_calls / reasoning_content（若模型提供）。
+    失败返回 None；raise_on_error=True 时抛 ModelCallError。
+    """
+    temp = temperature if temperature is not None else float(provider.get("temperature", 0.7))
+    url = provider["base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {provider['api_key']}"}
+    payload = {"model": provider["model"], "messages": messages, "temperature": temp}
+    if tools:
+        payload["tools"] = tools
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers)
+    for attempt in range(4):
+        try:
+            data = http_transport.request_json(req, timeout=300)
+            return data["choices"][0]["message"]
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 3:
+                time.sleep(20 * (attempt + 1))
+                continue
+            if raise_on_error:
+                raise ModelCallError(f"模型接口调用失败（HTTP {e.code}）") from None
+            return None
+        except Exception as exc:
+            if attempt < 3:
+                time.sleep(10)
+                continue
+            if raise_on_error:
+                raise ModelCallError("模型接口连接失败或超时，请检查网络与服务状态") from None
+            return None
+    return None
+
+
+def _sse_pump(req, queue):
+    """在工作线程里读 SSE 流，把每个 delta 丢进队列；结束放 None，异常放 ("__error__", exc)。"""
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[len("data:"):].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                choices = obj.get("choices") or []
+                if choices:
+                    queue.put_nowait(choices[0].get("delta") or {})
+    except Exception as exc:  # noqa: BLE001
+        queue.put_nowait(("__error__", exc))
+    finally:
+        queue.put_nowait(None)
+
+
+def _stream_request(provider, messages, tools, temperature):
+    temp = temperature if temperature is not None else float(provider.get("temperature", 0.7))
+    url = provider["base_url"].rstrip("/") + "/chat/completions"
+    payload = {"model": provider["model"], "messages": messages,
+               "temperature": temp, "stream": True}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    return urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {provider['api_key']}"})
+
+
+async def call_model_stream(provider, messages, temperature=None):
+    """纯文本流式调用：异步生成器，逐块产出 (kind, text)。
+
+    kind ∈ {"content", "reasoning"}：content 是正文增量，reasoning 是模型思考增量
+    （DeepSeek/部分 Kimi 模型的 reasoning_content 字段，缺失时跳过）。
+    """
+    req = _stream_request(provider, messages, None, temperature)
+    queue: asyncio.Queue = asyncio.Queue()
+    task = asyncio.create_task(asyncio.to_thread(_sse_pump, req, queue))
+    try:
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            if isinstance(item, tuple) and item and item[0] == "__error__":
+                raise item[1]
+            if item.get("content"):
+                yield "content", item["content"]
+            if item.get("reasoning_content"):
+                yield "reasoning", item["reasoning_content"]
+    finally:
+        await task
+
+
+async def stream_chat(provider, messages, tools=None, temperature=None):
+    """带工具调用的流式对话：边收边产出增量，最后产出累积好的完整 message。
+
+    产出元组：
+      ("reasoning", text)  模型思考增量
+      ("content",   text)  正文增量
+      ("final", message)   流结束后的完整 assistant message（含累积的 tool_calls）
+
+    tool_calls 的增量按 index 累积：先出现 id/name，后续 chunks 只带 arguments 片段。
+    """
+    req = _stream_request(provider, messages, tools, temperature)
+    queue: asyncio.Queue = asyncio.Queue()
+    task = asyncio.create_task(asyncio.to_thread(_sse_pump, req, queue))
+
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    calls: dict[int, dict] = {}
+    try:
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            if isinstance(item, tuple) and item and item[0] == "__error__":
+                raise item[1]
+            reasoning = item.get("reasoning_content")
+            if reasoning:
+                reasoning_parts.append(reasoning)
+                yield "reasoning", reasoning
+            text = item.get("content")
+            if text:
+                content_parts.append(text)
+                yield "content", text
+            for call in item.get("tool_calls") or []:
+                index = int(call.get("index") or 0)
+                slot = calls.setdefault(index, {"id": "", "type": "function",
+                                                "function": {"name": "", "arguments": ""}})
+                if call.get("id"):
+                    slot["id"] = call["id"]
+                fn = call.get("function") or {}
+                if fn.get("name"):
+                    slot["function"]["name"] = fn["name"]
+                if fn.get("arguments"):
+                    slot["function"]["arguments"] += fn["arguments"]
+    finally:
+        await task
+
+    message = {"role": "assistant",
+               "content": "".join(content_parts) or None,
+               "reasoning_content": "".join(reasoning_parts) or None}
+    if calls:
+        message["tool_calls"] = [calls[i] for i in sorted(calls)]
+    yield "final", message

@@ -370,6 +370,11 @@ def recommend_images(images: list[dict], city: str, location: str,
     exclude_urls = exclude_urls or set()
     location = (location or "").strip().lower()
 
+    # 素材库为空时直接返回：再往下会给每个镜头算一次 query 向量（真实网络请求），
+    # 库里一张图都没有时这些 embedding 完全是白花时间和额度。
+    if not any(img.get("available") for img in images):
+        return []
+
     queries = [q.lower() for q in normalize_rag_queries(city, location, shots)]
     semantic = False
     query_vectors: list[list[float] | None] = [None] * len(queries)

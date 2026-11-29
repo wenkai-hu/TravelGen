@@ -23,6 +23,15 @@ UPLOAD_MAX_SECONDS = 15
 UPLOAD_MIN_SECONDS = 0.8
 
 
+POLICY_ERROR_MARKERS = ("PolicyViolation", "SensitiveContent", "copyright",
+                        "Copyright", "版权", "敏感")
+
+
+def is_policy_error(text: str) -> bool:
+    """Seedance 的内容/版权策略拒绝：错误码里可能只有英文或只有中文。"""
+    return any(marker in (text or "") for marker in POLICY_ERROR_MARKERS)
+
+
 def build_prompt(description: str) -> str:
     return "\n".join([
         "生成一条用于确认中文解说音色的5秒短视频，声音质量是唯一重点。",
@@ -32,8 +41,11 @@ def build_prompt(description: str) -> str:
         f"“{TEST_NARRATION}”",
         "只生成干净旁白人声。绝对不要背景音乐、配乐、旋律、节奏铺底、环境声、拟音、"
         "乐器声、唱歌或哼唱。",
-        "画面保持最低复杂度：中性纯色背景前的一名旁白，固定近景，动作极少，"
-        "无转场、无字幕、无文字、无标志、无水印。",
+        # 不出现人物：既减少“画面里的小孩/名人”触发内容策略，也让样本只关注声音。
+        "画面只显示中性纯色背景和简单原创几何图形，固定静帧；旁白为画外音，"
+        "不出现人物、具体景点、作品素材、转场、字幕、文字、标志或水印。",
+        "只使用原创声音：不使用名人、影视/动漫角色、未成年人或受版权保护的声线；"
+        "如果描述指向这些，请改为成年人的原创旁白音色。",
     ])
 
 

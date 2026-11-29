@@ -101,6 +101,7 @@ python main.py
 - 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/plan/reopen`（返回方案确认）、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`POST /api/projects/{pid}/shots/{shot_id}/reference-upload`（单镜头换参考图）、`PUT /api/projects/{pid}/segments/{segment_id}`。
 - 生成：`POST /api/projects/{pid}/generate`、`GET /api/tasks/{task_id}`、`POST /api/projects/{pid}/shots/{shot_id}/regenerate`、`POST /api/projects/{pid}/segments/{segment_id}/regenerate`。
 - 音色：`GET /api/voice-presets`、`POST /api/projects/{pid}/voice-candidates`、`POST /api/projects/{pid}/voice-uploads`（上传自己的音色）、`PUT /api/projects/{pid}/voice`。
+- Agent 音色/配乐卡：`GET /api/projects/{pid}/agent/media`（预设 + 我的音色 + 候选 + 当前选择，含试听地址）、`GET /api/projects/{pid}/agent/voice-candidates`（自定义音色生成进度轮询）。
 - BGM：`GET /api/bgm`、`POST /api/projects/{pid}/bgm/recommendations`、`PUT /api/projects/{pid}/bgm`。
 - 合成：`POST /api/projects/{pid}/render`、`POST /api/projects/{pid}/render/mix`、`GET /api/projects/{pid}/render/status`。
 - 素材库：`GET /api/library/videos`、`GET /api/library/voices`、`PATCH/DELETE /api/library/voices/{vid}`、`GET /api/library/assets/{aid}/download`。

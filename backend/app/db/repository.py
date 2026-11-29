@@ -17,7 +17,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from ..core.config import ASSET_ROOT, db_async_url
-from .models import AssetRecord, ImageRecord, ProjectRecord, TaskRecord, User, VoiceRecord, utcnow
+from .models import AgentSessionRecord, AssetRecord, ImageRecord, ProjectRecord, TaskRecord, User, VoiceRecord, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -243,6 +243,111 @@ class Library:
                 voice.deleted_at = utcnow()
             elif name is not None:
                 voice.name = name
+            return True
+
+    # ---- Agent 会话历史 ----
+
+    @staticmethod
+    def _session_preview(data: dict) -> str:
+        """用最近一条用户消息（否则第一条助手答复）做列表预览。"""
+        messages = (data or {}).get("messages") or []
+        for m in reversed(messages):
+            if m.get("role") == "user" and str(m.get("content") or "").strip():
+                return str(m["content"]).strip()
+        for m in messages:
+            if m.get("role") == "assistant" and str(m.get("answer") or "").strip():
+                return str(m["answer"]).strip()
+        return ""
+
+    def _public_session(self, row, include_data: bool = False) -> dict:
+        data = dict(row.data or {})
+        messages = data.get("messages") or []
+        item = {
+            "id": row.id,
+            "title": row.title or "未命名会话",
+            "title_locked": bool(row.title_locked),
+            "status": row.status,
+            "project_id": row.project_id,
+            "message_count": len(messages),
+            "preview": self._session_preview(data),
+            "created_at": iso(row.created_at),
+            "updated_at": iso(row.updated_at),
+        }
+        if include_data:
+            item["data"] = data
+        return item
+
+    def upsert_session(self, username, sid, *, title="", status="active",
+                       project_id=None, data=None):
+        """创建或更新一条会话记录（幂等）。返回公开摘要。
+
+        标题只在用户没手动改过时跟随前端自动生成（title_locked=False）；
+        重命名过的会话保持用户设定的名字，前端继续对话也不会被覆盖。
+        """
+        with Session(self.engine) as db, db.begin():
+            user_id = db.scalar(select(User.id).where(User.username == username))
+            if user_id is None:
+                raise ValueError("会话所属用户不存在")
+            row = db.get(AgentSessionRecord, sid)
+            if row is None:
+                row = AgentSessionRecord(id=sid, user_id=user_id, created_at=utcnow())
+                db.add(row)
+            if row.user_id != user_id:
+                raise ValueError("会话不属于当前用户")
+            if title and not row.title_locked:
+                row.title = title
+            row.status = status
+            row.project_id = project_id or row.project_id
+            row.data = dict(data or {})
+            row.updated_at = utcnow()
+            db.flush()
+            return self._public_session(row)
+
+    def rename_session(self, username, sid, title):
+        """手动重命名会话：标记 title_locked，后续自动同步不会覆盖。
+
+        故意不动 updated_at ——「最近活动」排序不该因为改个名字就跳变。
+        """
+        title = str(title or "").strip()
+        if not title:
+            raise ValueError("会话名称不能为空")
+        title = title[:200]
+        with Session(self.engine) as db, db.begin():
+            row = db.scalar(select(AgentSessionRecord).join(User)
+                .where(User.username == username, AgentSessionRecord.id == sid,
+                       AgentSessionRecord.deleted_at.is_(None)))
+            if row is None:
+                return None
+            row.title = title
+            row.title_locked = True
+            db.flush()
+            return self._public_session(row)
+
+    def list_sessions(self, username):
+        """列出当前用户的会话历史（按更新时间倒序，排除软删）。"""
+        with Session(self.engine) as db:
+            rows = db.scalars(select(AgentSessionRecord).join(User)
+                .where(User.username == username, AgentSessionRecord.deleted_at.is_(None))
+                .order_by(AgentSessionRecord.updated_at.desc(), AgentSessionRecord.id.desc())).all()
+            return [self._public_session(row) for row in rows]
+
+    def get_session(self, username, sid):
+        """取单条会话（含完整 data 快照）。"""
+        with Session(self.engine) as db:
+            row = db.scalar(select(AgentSessionRecord).join(User)
+                .where(User.username == username, AgentSessionRecord.id == sid,
+                       AgentSessionRecord.deleted_at.is_(None)))
+            return self._public_session(row, include_data=True) if row else None
+
+    def delete_session(self, username, sid):
+        """软删除一条会话。"""
+        with Session(self.engine) as db, db.begin():
+            row = db.scalar(select(AgentSessionRecord).join(User)
+                .where(User.username == username, AgentSessionRecord.id == sid,
+                       AgentSessionRecord.deleted_at.is_(None)))
+            if not row:
+                return False
+            row.deleted_at = utcnow()
             return True
 
     def download_asset(self, username, aid):

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .routes import auth, bgm, brief, generation, kb, library, projects, references, render, storyboard, voice
+from .routes import agent, auth, bgm, brief, generation, kb, library, projects, references, render, sessions, storyboard, voice
 
 api_router = APIRouter(prefix="/api")
 
+api_router.include_router(agent.router)         # /api/agent/*
+api_router.include_router(sessions.router)      # /api/agent/sessions/*
 api_router.include_router(auth.router)          # /api/auth/*
 api_router.include_router(projects.router)      # /api/projects, /api/project-drafts
 api_router.include_router(brief.router)         # /api/projects/{pid}/plan/brief

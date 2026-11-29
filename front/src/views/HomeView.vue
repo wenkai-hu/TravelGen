@@ -35,12 +35,14 @@ import DraftStatus from "../components/DraftStatus.vue";
 import { isLoggedIn, logout as clearSession } from "../auth";
 import {
   ASPECT_RATIOS,
+  AUDIENCE_PRESETS,
   DEFAULT_AUDIENCE,
   DEFAULT_LANGUAGE,
   DEFAULT_STYLE,
   DURATION_RANGE,
   RESOLUTIONS,
   SCENE_TYPES,
+  STYLE_PRESETS,
   VIDEO_MODELS,
   VOICE_LANGUAGES,
 } from "../constants";
@@ -66,23 +68,7 @@ const form = reactive({
 });
 const inputDraft = useInputDraft(form, message);
 
-// 人群 / 风格：预设块 + 可自定义
-const AUDIENCE_PRESETS = [
-  "18-35岁年轻游客",
-  "亲子家庭",
-  "银发康养游客",
-  "商务差旅",
-  "学生党",
-];
-const STYLE_PRESETS = [
-  "大气唯美",
-  "国风古韵",
-  "青春活力",
-  "文艺清新",
-  "水墨诗意",
-  "赛博未来",
-];
-
+// 人群 / 风格：预设块 + 可自定义（预设定义在 constants.js，Agent 参数卡共用同一份）
 const scenePop = ref(false);
 const audiencePop = ref(false);
 const stylePop = ref(false);
@@ -213,21 +199,45 @@ const submitting = ref(false);
 const created = ref(null);
 const submitError = ref("");
 
-// ── 配方完成度：分母动态 = 9 宫格必选 + 模型默认选上（恒 10），填了补充说明再 +1 ──
-const descFilled = computed(() => !!form.description.trim());
-const slotsFilled = computed(() => {
-  let n = 0;
-  if (form.city.trim()) n++;
-  if (form.location.trim()) n++;
-  if (form.theme.trim()) n++;
-  if (form.scene_type) n++;
-  if (form.audience.trim()) n++;
-  if (form.style.trim()) n++;
-  n += 4; // 时长/画幅/分辨率 + 模型选择（默认值恒为已填）
-  if (descFilled.value) n++;
-  return n;
+// ── 配方完成度：分子/分母都从 RECIPE_SLOTS 派生，不再手写数字 ──
+// 以前分母写死 10（9 宫格 + 模型），后来补了创作模式/配音语种也没同步，
+// 于是「加了参数总数还是 10」。以后给 form 加字段，这里登记一行就会自动计入。
+// optional 的槽位（补充说明）留空不进分母，填了才 +1，不让人卡在 91%。
+const RECIPE_SLOTS = [
+  // ① 配方原料
+  { label: "城市", value: () => form.city.trim() },
+  { label: "景点地点", value: () => form.location.trim() },
+  { label: "传播主题", value: () => form.theme.trim() },
+  // ② 定制偏好
+  { label: "场景类型", value: () => form.scene_type },
+  { label: "目标人群", value: () => form.audience.trim() },
+  { label: "视频风格", value: () => form.style.trim() },
+  // ③ 输出规格（滑块/分段按钮恒有值）
+  { label: "视频时长", value: () => form.duration_s },
+  { label: "画幅", value: () => form.aspect_ratio },
+  { label: "分辨率", value: () => form.resolution },
+  // 补充参数（右侧箭头切换，均有默认值）
+  { label: "模型选择", value: () => form.video_model },
+  { label: "创作模式", value: () => form.mode },
+  { label: "配音语种", value: () => form.language.trim() },
+  // 可选槽位：留空不计入分母
+  { label: "补充说明", value: () => form.description.trim(), optional: true },
+];
+const slotsFilled = computed(
+  () => RECIPE_SLOTS.filter((s) => !!s.value()).length,
+);
+const totalSlots = computed(
+  () => RECIPE_SLOTS.filter((s) => !s.optional || !!s.value()).length,
+);
+const missingSlots = computed(() =>
+  RECIPE_SLOTS.filter((s) => !s.optional && !s.value()).map((s) => s.label),
+);
+const recipeHint = computed(() => {
+  const done = `${slotsFilled.value}/${totalSlots.value}`;
+  if (missingSlots.value.length)
+    return `配方 ${done}：还缺 ${missingSlots.value.join(" / ")}（补充说明为可选，填了才计入总数）`;
+  return `配方 ${done}：参数已填满，可以开始锻造（补充说明为可选，填了计入第 ${RECIPE_SLOTS.length} 项）`;
 });
-const totalSlots = computed(() => 10 + (descFilled.value ? 1 : 0));
 const completion = computed(() =>
   Math.round((slotsFilled.value / totalSlots.value) * 100),
 );
@@ -744,7 +754,7 @@ async function onSubmit() {
         </div>
 
         <!-- 配方完成度 -->
-        <div class="recipe-bar">
+        <div class="recipe-bar" :title="recipeHint">
           <span class="recipe-label">配方完成度</span>
           <div class="bar-track">
             <div class="bar-fill" :style="{ width: completion + '%' }"></div>

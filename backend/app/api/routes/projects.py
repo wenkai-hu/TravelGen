@@ -126,28 +126,15 @@ async def retry_project(pid: str, user: str = Depends(get_current_user)):
     project = workflow._owned_project(pid, user)
     if project.status != "failed":
         workflow._err(409, "not_failed", "当前项目无需重试")
-    stage = project.interrupted_stage
-    if stage == "storyboarding" or (project.copywriting and not project.storyboard.get("scenes")):
-        project.status = "storyboarding"
-        job = workflow._run_storyboard(project)
-    elif stage in ("planning", "copywriting") or project.reference_assets:
-        if project.request.get("mode") == "quick":
-            project.status = "waiting_quick_storyboard"
-            project.message = "已恢复，可快速生成分镜"
-            project.interrupted_stage = None
-            project.dump()
-            return {"status": project.status}
-        project.status = "copywriting"
-        job = workflow._run_copywriting(project)
-    elif stage == "planning_brief" or (
-        (project.planning or {}).get("shot_wishlist") and not project.reference_candidates
-    ):
-        project.status = "planning_brief"
-        job = workflow._run_plan_brief(project)
-    else:
-        project.status = "searching_references"
-        job = workflow._run_reference_search(project)
+    # 该跑哪一步由 workflow.retry_job 决定：有骨架就只重跑搜图，
+    # 不会把用户已确认的镜头需求整份重新生成（那会让镜头数对不上）。
+    status, job = workflow.retry_job(project)
+    project.status = status
     project.interrupted_stage = None
+    if job is None:
+        project.message = "已恢复，可快速生成分镜"
+        project.dump()
+        return {"status": project.status}
     project.dump()
     asyncio.create_task(job)
     return {"status": project.status}

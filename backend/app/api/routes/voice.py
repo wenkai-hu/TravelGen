@@ -84,9 +84,16 @@ async def create_voice_candidate(pid: str, req: VoiceCandidateRequest,
         previous = P.load_voice_task(task_id)
         if previous is None or previous.request.get("description") != req.description:
             continue
+        failure_text = " ".join([
+            str(previous.error or ""),
+            str((previous.result or {}).get("error_detail") or ""),
+        ])
         if (previous.status == "failed"
                 and (previous.result or {}).get("seedance_task_id")
-                and not previous.result.get("resume_attempted")):
+                and not previous.result.get("resume_attempted")
+                # 内容/版权策略拒绝是模型侧无法重试的：恢复同一个任务只会再失败一次，
+                # 直接新建任务，让用户按提示改描述。
+                and not voice_sample_pipeline.is_policy_error(failure_text)):
             try:
                 fresh = datetime.now(timezone.utc) - datetime.fromisoformat(previous.created_at) < timedelta(hours=23)
             except (ValueError, TypeError):

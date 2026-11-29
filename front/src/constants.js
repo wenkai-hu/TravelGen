@@ -30,6 +30,23 @@ export const DURATION_RANGE = { min: 15, max: 120, default: 60 }
 export const DEFAULT_AUDIENCE = '18-35岁年轻游客'
 export const DEFAULT_STYLE = '大气唯美'
 
+// 人群 / 风格预设：首页工作台与 Agent 参数卡共用（两处都要能选，也要能自定义）
+export const AUDIENCE_PRESETS = [
+  '18-35岁年轻游客',
+  '亲子家庭',
+  '银发康养游客',
+  '商务差旅',
+  '学生党',
+]
+export const STYLE_PRESETS = [
+  '大气唯美',
+  '国风古韵',
+  '青春活力',
+  '文艺清新',
+  '水墨诗意',
+  '赛博未来',
+]
+
 // 配音语种：language 原样注入旁白文案与 Seedance 提示词，预设之外支持自定义任意语种
 export const DEFAULT_LANGUAGE = '中文'
 export const VOICE_LANGUAGES = ['中文', '英语', '日语', '韩语', '法语', '德语', '西班牙语', '泰语', '俄语']

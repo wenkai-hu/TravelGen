@@ -94,6 +94,30 @@ class VoiceRecord(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class AgentSessionRecord(Base):
+    """Agent 会话历史：一次 agent 对话的完整流程存档（供用户回看整个创作过程）。
+
+    id 由前端生成（s_ 前缀），user_id 归属当前登录用户；project_id 在会话进入
+    项目模式（阶段②）后回填，用于关联项目。data 是一份 JSON 快照：
+        {"messages": [...], "draft": {...}, "step": int, "picked_model": str}
+    messages 的形状与前端 stores/agentSession.js 的会话状态一致，只读回放时
+    直接按同样结构渲染，无需二次转换。
+    """
+    __tablename__ = "agent_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    # 用户手动重命名过：之后前端自动同步（PUT 快照）不得再把标题改回「第一条用户消息」。
+    title_locked: Mapped[bool] = mapped_column(default=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", index=True)  # active / completed
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class ImageRecord(Base):
     """图片素材库：独立于项目的可复用图片。
 

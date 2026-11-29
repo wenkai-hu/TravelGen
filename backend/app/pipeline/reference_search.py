@@ -135,9 +135,11 @@ def _request_once(provider: dict, api_key: str, query: str, limit: int) -> list[
         },
         method="POST",
     )
-    for attempt in range(3):
+    # 单次搜索 25s 超时、最多 2 次尝试：8 个镜头×2 条 query 时，最坏情况也能在 1 分钟内
+    # 判定失败，而不是以前 40s×3 次尝试（单条 query 就能拖到 2 分钟）把整轮检索卡死。
+    for attempt in range(2):
         try:
-            with urllib.request.urlopen(request, timeout=40) as response:
+            with urllib.request.urlopen(request, timeout=25) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             break
         except urllib.error.HTTPError as exc:
@@ -146,8 +148,8 @@ def _request_once(provider: dict, api_key: str, query: str, limit: int) -> list[
                 raise _KeyUnusable(f"HTTP {exc.code}: {detail}") from exc
             raise RuntimeError(f"百度千帆图片搜索失败 HTTP {exc.code}: {detail}") from exc
         except OSError as exc:
-            if attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
+            if attempt < 1:
+                time.sleep(1.5)
                 continue
             raise RuntimeError(f"连接百度千帆图片搜索失败: {getattr(exc, 'reason', exc)}") from exc
 

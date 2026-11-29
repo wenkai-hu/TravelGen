@@ -64,6 +64,33 @@ async def _migrate_library_images(conn) -> None:
         pass
 
 
+async def _migrate_agent_sessions(conn) -> None:
+    """轻量幂等迁移：给已存在的 agent_sessions 表补 title_locked 列。
+
+    create_all 只建缺失的表、不改已有表的列，所以这里显式检查信息表再 ALTER。
+    表不存在时直接返回（由 create_all 全量建）。
+    """
+    try:
+        exists = await conn.scalar(text(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_schema = DATABASE() AND table_name = 'agent_sessions'"
+        ))
+        if not exists:
+            return
+        has_locked = await conn.scalar(text(
+            "SELECT COUNT(*) FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = 'agent_sessions' "
+            "AND column_name = 'title_locked'"
+        ))
+        if not has_locked:
+            await conn.execute(text(
+                "ALTER TABLE agent_sessions ADD COLUMN title_locked BOOL NOT NULL DEFAULT 0"
+            ))
+    except Exception:
+        # 迁移失败不应阻断启动；缺列只影响「重命名后不被覆盖」，可再次启动重试
+        pass
+
+
 async def init_db() -> None:
     """启动时建表（幂等，表已存在则跳过），并补齐新增列。"""
     from . import models  # noqa: F401  确保 ORM 模型注册进 Base.metadata
@@ -71,3 +98,4 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(models.Base.metadata.create_all)
         await _migrate_library_images(conn)
+        await _migrate_agent_sessions(conn)

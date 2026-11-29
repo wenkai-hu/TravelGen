@@ -5,6 +5,7 @@ import BriefConfirmView from '../views/BriefConfirmView.vue'
 import ReferenceSelectView from '../views/ReferenceSelectView.vue'
 import PlanConfirmView from '../views/PlanConfirmView.vue'
 import StoryboardView from '../views/StoryboardView.vue'
+import AgentView from '../views/AgentView.vue'
 import ProjectsView from '../views/ProjectsView.vue'
 import LibraryView from '../views/LibraryView.vue'
 import LoginView from '../views/LoginView.vue'
@@ -28,13 +29,21 @@ const router = createRouter({
     { path: '/plan/:pid/brief', name: 'brief-confirm', component: BriefConfirmView },
     { path: '/plan/:pid', name: 'plan-confirm', component: PlanConfirmView },
     { path: '/plan/:pid/storyboard', name: 'storyboard', component: StoryboardView },
+    { path: '/agent', name: 'agent', component: AgentView },
+    // 会话历史：复用 Agent 页的渲染，只读回放这条会话（和 DSH 打开历史会话一样，就是那段对话本身）
+    {
+      path: '/sessions/:id',
+      name: 'session-detail',
+      component: AgentView,
+      props: (route) => ({ historyId: String(route.params.id || '') }),
+    },
     // 兜底：未匹配路径回工作台
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
 router.beforeEach((to, from) => {
-  const privatePage = path => /^\/(projects|library|history|project\/|plan\/)/.test(path)
+  const privatePage = path => /^\/(projects|library|history|project\/|plan\/|agent|sessions\/)/.test(path)
   if(privatePage(to.path) && !isLoggedIn()) return {path:'/login',query:{redirect:to.fullPath}}
   if(to.path==='/login' && !to.query.redirect && privatePage(from.path)) return {path:'/login',query:{redirect:from.fullPath}}
 })
