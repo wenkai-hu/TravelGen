@@ -45,7 +45,7 @@
 ```
 阶段①（有 agent 感）
   前端 sendMessage → POST /api/agent/brief {messages, draft}
-  → loop.py::run_brief_agent：ReAct 循环，工具 = kb_search / ask_user / complete_brief
+  → loop.py::run_brief_agent：ReAct 循环，工具 = kb_search / web_search / ask_user / complete_brief
   → 出参数卡 → 用户「确认并创建项目」
 
 阶段②之后（退化为按钮驱动）
@@ -69,6 +69,29 @@
 
 3. **阶段②之后模型没有任何「改卡/回退/推进」工具**
    变更能力其实已经写好（见下），但只被「确认按钮」调用，模型碰不到。
+
+> **事故复盘（阶段 3 的「再找一下图」被 advance 吞掉）**：参考图没搜到时，用户说
+> 「你再去找一下参考图」。模型先 `rollback_to(3)` 再 `advance()`，而阶段 3 的 advance
+> 语义是「确认现有选图 → VLM 逐图理解 → 写文案」，于是只选了 1 张图就跳到文案，
+> 用户失去补搜机会。
+>
+> 根因有两个：① 工具面里没有「重新搜图」这个动作，模型只能用 rollback + advance
+> 拼出近似行为；② 推进闸门只挡阶段 6/7（生成/合成），阶段 3 的耗时动作（VLM + 写文案）
+> 没有意图校验。修复：新增 `search_references`（只更新选图卡、不推进）；阶段 3 里用户
+> 明确说「找图/换图」时 advance 自动改道补搜；推进闸门扩到阶段 2/3/4/6/7，没有明确
+> 推进意图时不执行；选图不全时即使推进也会先说明哪些镜头没有图。
+>
+> **事故复盘 2（改完上游后「再合成」卡死、无法自主回退/重规划）**：用户改完旁白文案后
+> 说「再合成」。改文案会把分镜/镜头/成片全部作废，但前端 step 还停在 8；conductor 又用
+> 这个过期 step 判断阶段，`advance` 只回「当前阶段不可推进」；分镜为空时 `edit_storyboard`
+> 直接 404，agent 既不会重建分镜，也没有「生成镜头/合成成片」的工具，只能反复 `read_state`。
+>
+> 根因：① 阶段来源错了——用前端 UI 现场（step）而不是项目真实状态；② 工具面缺「重做下游」
+> 动作（重新拆分镜/生成镜头/合成成片），也缺「改上游作废了哪些下游」的反馈。
+> 修复：新增 `state.resolve_step` 按 status + 项目数据解析真实阶段，advance 据此分发；
+> 新增 `rebuild_storyboard` / `generate_segments` / `compose_video`；改卡工具返回
+> `invalidated` / `next`；真实阶段变化时推 `stage` 事件纠正前端 step；换 BGM 会让旧成片
+> 退出「已完成」，必须重新合成才能复用。
 
 ### 2.3 已经具备的资产（可复用，这是本次改造最省力的地方）
 
@@ -165,16 +188,23 @@ worker（现有确定性流水线，不可绕过）
 
 | 工具 | 语义 | 包装的现有函数 | 安全级 |
 |---|---|---|---|
-| `kb_search(query)` | 查文旅知识库 | `tools._kb_hits` | 免费 |
+| `kb_search(query)` | 查文旅知识库（本地，只覆盖十几个地标） | `tools._kb_hits` | 免费 |
+| `web_search(query, top_k?)` | 联网核实地点/事实（kb 查不到时用） | `pipeline.web_search.search`：豆包搜索（Search Infinity）文搜文 | 每月 500 次免费额度；`TRAVELGEN_DISABLE_WEB_SEARCH=1` 可关。**不占用千帆额度**（千帆只作为搜实景图的回退后端，首选是豆包文搜图） |
 | `ask_user(questions)` | 向用户提问（任意阶段） | 现有 ask_user | 免费 |
 | `read_state()` | 读当前项目状态/卡片全文 | `build_digest` + 各 `*_payload` | 免费 |
 | `edit_params(patch)` | 改创作参数 | `tools.merge_fields` + 前端参数卡回填 | 免费/可逆 |
-| `edit_plan(outline/shots/style)` | 改内容骨架 | `workflow.align_brief` | 免费/可逆 |
-| `edit_copywriting(text)` | 改旁白文案 | `stages._apply_copywriting` | 免费/可逆（会作废下游，但下游尚未生成时无成本） |
-| `edit_storyboard(shots_patch)` | 改分镜 | `stages._apply_shot_patches` | 免费/可逆（同上） |
-| `edit_media(voice_id/bgm_id/explicit_none)` | 改音色/配乐选择 | `stages._apply_voice` / `_apply_bgm` | 免费/可逆 |
+| `edit_plan(outline/shots/style)` | 改内容骨架 | `workflow.align_brief` + 按影响范围作废下游 | 免费/可逆（改镜头会作废参考图及之后；只改大纲/风格保留参考图与文案） |
+| `edit_copywriting(text)` | 改旁白文案 | `stages._apply_copywriting` | 免费/可逆（会作废分镜/镜头/成片） |
+| `edit_storyboard(shots_patch)` | 改分镜 | `stages._apply_shot_patches` | 免费/可逆（分镜为空时提示先用 `rebuild_storyboard`） |
+| `edit_media(voice_id/bgm_id/explicit_none)` | 改音色/配乐选择 | `stages._apply_voice` / `_apply_bgm` | 免费/可逆（换 BGM 会让旧成片退出「已完成」） |
+| `search_references(shot_index?)` | 重新检索实景参考图（补搜缺图镜头 / 换一批），只更新选图卡、不推进 | `references.run_reference_search` → `workflow._run_reference_search(shot_indexes, merge)` | 耗时（搜图+VLM），但由用户主动要求 |
+| `rebuild_storyboard()` | 按当前文案重新拆分镜（分镜为空/用户要求重做时），只出分镜卡 | `stages.run_copywriting_confirm` | 耗时（LLM 拆镜），用户主动要求 |
+| `generate_segments()` | 按当前分镜 + 已选音色生成/重新生成全部镜头 | `stages.run_media_confirm` | **花钱/耗时 → 需确认** |
+| `compose_video()` | 合成/重新合成最终成片 | `stages.run_render` | **花钱/耗时 → 需确认** |
 | `rollback_to(stage)` | 回退到某阶段 | `reopen_plan` + 状态重设（见 §5.3） | 免费/可逆（作废下游） |
-| `advance()` | 推进当前阶段 | 各 confirm 逻辑（搜图/分析/拆镜/生成/合成） | **花钱/耗时 → 需确认** |
+| `advance()` | 按**服务端解析出的真实阶段**推进当前阶段 | 各 confirm 逻辑（搜图/分析/拆镜/生成/合成） | **花钱/耗时 → 需确认** |
+
+> `edit_*` 的返回值除了 `ok` 还会带 `stage` / `invalidated` / `next`：改卡会清空/作废下游，模型必须知道作废了哪些卡、下一步该调哪个工具，否则会误报「都改好了」。
 
 ### 5.2 各工具 schema 要点
 
@@ -185,18 +215,21 @@ worker（现有确定性流水线，不可绕过）
 - `edit_copywriting`：`{text: string}`，全文（模型重写后整体提交，后端 `_apply_copywriting` 会重新 parse 段落）。
 - `edit_storyboard`：`{shots: [{shot_id, prompt, narration, duration_s}]}`，与 `AgentStoryboardConfirmRequest` 对齐。
 - `edit_media`：`{voice_id?, bgm_id?, explicit_none?}`，与 `AgentMediaConfirmRequest` 对齐。
-- `rollback_to`：`{stage: "brief"|"plan"|"references"|"copywriting"|"storyboard"|"media"}`。
-- `advance`：无参，语义由当前 `step`/`status` 决定。
+- `search_references`：`{shot_index?: int}`，省略时只补搜没有候选图的镜头；重搜结果并入候选池（其它镜头已选候选保留），只重新输出选图卡，不推进阶段。
+- `rebuild_storyboard` / `generate_segments` / `compose_video`：均无参。分别对应「重新拆分镜」「生成全部镜头」「合成成片」三个下游动作；分镜为空时先生成 `rebuild_storyboard`，镜头没齐不能 `compose_video`。
+- `rollback_to`：`{stage: "brief"|"plan"|"references"|"copywriting"|"storyboard"|"media"}`。只回退/清理，不自动重跑；回退后再用 `advance` 或对应工具继续。
+- `advance`：无参，**语义由服务端根据项目真实状态解析出的 stage 决定**（不是前端旧 step）：2 搜图 / 3 分析参考图 / 4 重新拆分镜 / 5 输出音色配乐卡 / 6 生成镜头 / 7-8 合成成片（8 需明确「重新合成」）。
 
 ### 5.3 安全分级与确认闸门
 
 | 级别 | 动作 | 策略 |
 |---|---|---|
-| 免费 + 可逆 | 问答 / 读状态 / kb_search / ask_user / 改卡 / 回退 | 模型可直接执行；改卡后**重新出卡 + 高亮 diff + 提供撤销**，不静默提交 |
-| 花钱 / 耗时 | `advance()` 触发的搜图、VLM、拆镜、生成镜头、合成 | 只有用户明确授权（「继续 / 开始 / 确认 / 就这样」）才触发；否则模型只**提议**并让卡片按钮保持可用 |
+| 免费 + 可逆 | 问答 / 读状态 / kb_search / ask_user / 改卡 / 回退 | 模型可直接执行；改卡后返回 `invalidated` / `next`，并**重新出卡 + 高亮 diff + 提供撤销**，不静默提交 |
+| 用户主动要求（耗时） | `search_references()` / `rebuild_storyboard()` | 用户说「再找/重新搜/换图」才搜图；分镜作废或用户要求「重做/看看分镜」才重新拆分镜。两者都不会直接推进到花钱阶段 |
+| 花钱 / 耗时 | `advance()` 触发的搜图（阶段 2）、VLM + 写文案（阶段 3）、重新拆分镜（阶段 4）、`generate_segments`、`compose_video`、阶段 7/8 的合成 | 只有用户明确授权（「继续 / 开始 / 确认 / 生成 / 合成 / 就这样」）才触发；否则模型只**提议**并让卡片按钮保持可用；阶段 8 必须明确说「重新合成」才重烧合成 |
 | 不可逆成本 | 逐镜头生成、合成 | 永远走「提议 → 用户确认」，模型绝不擅自触发 |
 
-实现上：`advance()` 工具执行前检查「本轮用户消息是否含明确推进意图」，没有则返回 `{"proposed": true}` 并让模型用文字询问，而不是真的启动任务。
+实现上：阶段由 `state.resolve_step(project, client_step)` 解析（status → stage，`waiting_storyboard_confirm` 这类 5/6 都可能的状态再用项目数据与前端现场消解）。`advance`/`generate_segments`/`compose_video` 执行前检查推进意图，没有则先把「该怎么做」回填给模型（让它改调 `search_references` / `rebuild_storyboard` 或向用户确认），第二次仍硬推才返回 `{"proposed": true}` 结束本轮。任何改卡/回退让真实阶段变化时，都会推一条 `stage` 事件把前端 step 纠正回来。
 
 ---
 
@@ -212,18 +245,23 @@ worker（现有确定性流水线，不可绕过）
 
 ```json
 {
-  "step": 4,
+  "stage": 4,
+  "stage_label": "旁白文案",
+  "client_step": 8,
   "status": "waiting_confirm",
   "params":  {"city": "杭州", "location": "西湖", "theme": "...", "duration_s": 60},
-  "plan":     {"outline": 4, "shots": 8, "locked": true, "style_tone": "夜色靛蓝…"},
-  "references": {"selected": 8, "total": 8, "locked": true},
-  "copywriting": {"paragraphs": 4, "locked": false, "first_line": "【0-15s】…"},
-  "storyboard": {"shots": 8, "locked": true, "sample": "镜头1 西湖全景…"},
-  "media":    {"voice": "温暖女声", "bgm": "未选", "locked": false},
-  "segments": {"completed": 0, "failed": 0, "total": 8},
-  "final":    {"ready": false}
+  "plan":     {"outline_count": 4, "shot_count": 8, "style_tone": "夜色靛蓝…"},
+  "references": {"candidate_count": 8, "asset_count": 8, "confirmed": true, "missing_shots": []},
+  "copywriting": {"paragraph_count": 4, "first_line": "【0-15s】…"},
+  "storyboard": {"shot_count": 0, "segment_count": 0, "theme": ""},
+  "media":    {"voice": "", "voice_ready": false, "bgm": "", "bgm_status": "none"},
+  "segments": {"completed": 0, "failed": 0, "total": 0, "ready": false},
+  "final_ready": false,
+  "blockers": ["分镜为空（上游改动会让分镜作废），需要 rebuild_storyboard 重新拆分镜"]
 }
 ```
+
+`stage` 是服务端解析出的真实阶段，`client_step` 只作参考；`blockers` 直接告诉模型下一步该调哪个工具，避免它反复 `read_state` 猜状态。
 
 ### 6.3 按需读取
 
@@ -253,8 +291,10 @@ worker（现有确定性流水线，不可绕过）
 
 | 事件 | 含义 | 前端行为 |
 |---|---|---|
-| `card_updated` | `{card, diff: [{path, before, after}], ...payload}` | 更新对应卡数据 + 高亮 diff + 显示「采纳/撤销」 |
-| `rollback` | `{to: stage, narration}` | 更新 step、移除/折叠下游卡 |
+| `card_updated` | `{card, ...payload}` | 更新对应卡数据 + 标记下游失效 |
+| `rollback` | `{to: stage}` | 更新 step、标记上游卡恢复/下游卡失效 |
+| `stage` | `{step, status}`：服务端解析出的真实阶段（改卡/回退/开始时推送） | 直接更新前端 `step`，让输入框提示与卡片按钮回到真实阶段 |
+| `search_references` 产出的 `references` | 重新检索后的选图卡 | 新卡替换旧卡，旧选图卡标「已失效」 |
 | `intent` | `{intent, confidence}`（可选，调试用） | 不渲染或只在思考区展示 |
 | `proposal` | `{action, reason}`（模型提议推进但未授权） | 渲染为一条带「执行」按钮的建议，而不是直接执行 |
 
@@ -268,17 +308,17 @@ worker（现有确定性流水线，不可绕过）
 
 | 文件 | 内容 |
 |---|---|
-| `state.py` | `build_digest(project)`、`read_card(project, kind)`（按需取全文） |
-| `tools_v2.py` | 新增工具 schema + 执行器（`edit_*` / `rollback_to` / `advance` / `read_state`），全部包装 §5.1 的现有函数 |
-| `conductor.py` | 全阶段编排循环：`run_agent_chat(project, message, history)`，复用 `loop.py` 的流式骨架，`MAX_STEPS` 提到 12；长任务沿用 `_run_with_heartbeat` |
-| `prompts.py` 增补 | 编排者系统提示：安全规则 + digest 注入 + 「花钱动作需授权」约束 |
+| `state.py` | `resolve_step(project, client_step)`（status + 项目数据 → 真实阶段）、`build_digest(project, step)`（含 stage / blockers）、`read_card(project, kind)`（按需取全文） |
+| `tools_v2.py` | 工具 schema + 执行器（`edit_*` / `rollback_to` / `advance` / `read_state` / `search_references` / `rebuild_storyboard` / `generate_segments` / `compose_video`），全部包装 §5.1 的现有函数；改卡返回 `invalidated` / `next` |
+| `conductor.py` | 全阶段编排循环：`run_agent_chat(project, message, history)`；按 `resolve_step` 分发 advance，改卡后推 `stage` 事件纠正前端 step；`MAX_STEPS` 提到 12；长任务沿用 `_run_with_heartbeat` |
+| `prompts.py` 增补 | 编排者系统提示：工作流上下游关系、作废后如何重做下游、安全规则 + digest 注入 |
 
 改动现有：
 
 | 文件 | 改动 |
 |---|---|
 | `model_client.py` | 加 `load_agent_config()`（读 `agent` provider） |
-| `routes/agent.py` | 加 `POST /api/agent/chat`（SSE），统一入口；旧 endpoint 保留作为按钮路径与兼容 |
+| `routes/agent.py` | 加 `POST /api/agent/chat`（SSE），统一入口；加 `POST /projects/{pid}/agent/references/search`（选图卡「重新找图/补搜缺图镜头」按钮，SSE，只更新选图卡）；旧 endpoint 保留作为按钮路径与兼容 |
 | `loop.py` | 抽公共「流式工具循环」小函数，供 `conductor.py` 复用（避免复制粘贴） |
 
 工具执行器对 `edit_*` / `rollback_to` 一律走现有 `_state_guard` + 版本号 + `_invalidate_render`，保证与按钮路径一致的状态机语义。
@@ -289,9 +329,9 @@ worker（现有确定性流水线，不可绕过）
 
 | 文件 | 改动 | 是否动卡片样式 |
 |---|---|---|
-| `stores/agentSession.js` | 去掉 step 限制，加 `sendAgentMessage(text)`（统一走 `/api/agent/chat`）；新增 `card_updated` / `rollback` / `proposal` 事件处理；每次 agent 动作前打 checkpoint 供撤销 | 否 |
-| `views/AgentView.vue` | ① 输入框取消 `step >= 2` 禁用，占位符改为动态提示「可以问我 / 让我改 / 让我回退 / 继续」；② 卡片上叠加非侵入的 diff 高亮 + 「采纳/撤销」条（不改卡片内部结构）；③ 最新消息下方渲染 quick-action chips（新增，独立于卡片）；④ 撤销/检查点入口 | **卡片内部模板不改**，只在其上叠一层高亮/操作条 |
-| `api/index.js` | 加 `streamAgentChat` | 否 |
+| `stores/agentSession.js` | 加 `sendAgentMessage(text)`（统一走 `/api/agent/chat`）；处理 `card_updated` / `rollback` / `references` / `stage` / `proposal` 事件（`stage` 直接纠正前端 step）；重新找图按钮复用重新检索接口 | 否 |
+| `views/AgentView.vue` | ① 输入框动态占位提示；② 新工具中文名、旧选图卡失效角标；③ 选图卡「补搜缺图镜头 / 重新找图」按钮 | **卡片内部模板不改**，只在其上叠加非侵入操作 |
+| `api/index.js` | 加 `streamAgentChat`、`streamAgentReferenceSearch` | 否 |
 
 关键约束：diff 高亮用「在现有卡外层套一个 wrapper + 类名」实现，不重写 `m.plan` / `m.copywriting` / `m.storyboard` 的渲染模板。
 
@@ -323,10 +363,11 @@ worker（现有确定性流水线，不可绕过）
 
 | 层 | 内容 |
 |---|---|
-| 单元 | `test_state_digest.py`（摘要正确性 + token 预算上限）、`test_agent_tools_v2.py`（edit/rollback 执行 + 状态守卫 + 下游作废） |
-| 集成 | `test_agent_conductor.py`（mock provider 注入固定 tool_call，验证：意图→动作、edit→重出卡、rollback→作废、advance 授权闸门） |
-| 回归 | 现有 `test_plan_reopen.py` / `test_copywriting_parse.py` / `test_model_client.py` 等必须保持绿 |
-| 手工 | 用 Ark 真实 key 走一遍全流程（阶段①→成片），记录每轮 token 与耗时，作为是否加路由的决策数据 |
+| 单元 | `tests/test_agent_v2.py`（state digest / resolve_step / streaming / 分辨率能力） |
+| 集成 | `tests/test_agent_v2.py`（mock provider 注入固定 tool_call，验证：意图→动作、edit→重出卡、rollback→作废、advance 授权闸门） |
+| 恢复链路 | `tests/test_agent_recovery.py`（前端 step 过期仍按真实阶段 advance；重新拆分镜 / 生成镜头 / 重新合成；换 BGM 作废旧成片） |
+| 回归 | `tests/test_agent_reference_research.py` / `tests/test_plan_reopen.py` / `tests/test_copywriting_parse.py` / `tests/test_model_client.py` 等必须保持绿（统一入口：`python -m unittest discover -s tests -t .`） |
+| 手工 | 用 Ark 真实 key 走一遍全流程（阶段①→成片→改文案→重做下游→重新合成），记录每轮 token 与耗时，作为是否加路由的决策数据 |
 
 ---
 

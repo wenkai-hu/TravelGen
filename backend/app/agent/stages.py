@@ -295,16 +295,19 @@ def _apply_copywriting(project, text: str):
     project.plan_id = f"plan_{project.project_id}_v{project.plan_version}"
     project.storyboard = {}
     project.segment_tasks = []
-    project.music = {"status": "none",
-                     "version": (project.music or {}).get("version", 0),
-                     "recommendation_status": "none", "recommendation": None}
+    # 配乐选择与旁白文案无关：保留用户已选的 BGM（和参考音色一样），
+    # 只把成片/镜头作废。重做分镜后不用再让用户重新选一遍配乐。
     project.render_tasks = []
     project.render = {"status": "none", "version": (project.render or {}).get("version", 0)}
     project.final_video = {"status": "none", "url": "", "preview_url": "",
                            "duration_s": 0,
                            "resolution": project.request.get("resolution", "1080p"),
                            "aspect_ratio": project.request.get("aspect_ratio", "9:16")}
-    project.status, project.progress, project.message = "plan_confirmed", 15, "方案已确认"
+    # 注意：这里必须是 waiting_confirm（回到「待确认文案」），而不是 plan_confirmed。
+    # 编排者 edit_copywriting 直接复用本函数，改完后项目停在文案这一步；若写成
+    # plan_confirmed，用户点「确认文案」会被 /agent/copywriting/confirm 的状态守卫
+    # （只认 waiting_confirm/failed）以 409 挡死，对话就卡住了。
+    project.status, project.progress, project.message = "waiting_confirm", 15, "文案已更新，可继续修改或确认"
     project.dump()
 
 
@@ -514,6 +517,10 @@ def _apply_bgm(project, bgm_id: str | None, explicit_none: bool):
             project.music = {"status": "selected", "version": version,
                              "recommendation_status": recommendation_status,
                              "recommendation": recommendation, "selected": selected}
+    # BGM 是成片混音的输入：换了配乐，旧成片就不再对应当前项目状态，
+    # 必须退出「已完成」，否则 UI/agent 会以为成片还能直接复用（用户说「再合成」就卡住）。
+    workflow._invalidate_render(project)
+    P.recompute_project_status(project)
     project.dump()
 
 

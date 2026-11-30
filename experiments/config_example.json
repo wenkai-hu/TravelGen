@@ -49,7 +49,7 @@
       "api_key": "你的百度千帆APIKey",
       "search_source": "baidu_search_v2",
       "top_k": 30,
-      "note": "百度千帆图片搜索。免费额度 50 次/账号，可用 api_key_env_fallbacks 挂多个备用 Key：主 Key 额度耗尽（401/403/429 或 quota 类错误）时自动切到下一个，并在进程内记住切换结果。生产环境建议一律用 api_key_env / api_key_env_fallbacks 指向环境变量，Key 不落配置文件。",
+      "note": "百度千帆图片搜索；图片搜索固定走千帆（豆包搜索只做文字信息搜索，不参与搜图）。免费额度 50 次/账号，可用 api_key_env_fallbacks 挂多个备用 Key：主 Key 额度耗尽（401/403/429 或 quota 类错误）时自动切到下一个，并在进程内记住切换结果。生产环境建议一律用 api_key_env / api_key_env_fallbacks 指向环境变量，Key 不落配置文件。",
       "_multi_key_example": {
         "api_key_env": "TRAVELGEN_BAIDU_API_KEY",
         "api_key_env_fallbacks": [
@@ -57,6 +57,12 @@
           "TRAVELGEN_BAIDU_API_KEY_3"
         ]
       }
+    },
+    {
+      "name": "doubao_search",
+      "base_url": "https://open.feedcoopapi.com/search_api/web_search",
+      "api_key": "你的豆包搜索APIKey",
+      "note": "豆包搜索（Search Infinity / 联网搜索 API），只做文字信息搜索（文搜文）。Agent 的 web_search 工具与工作台 grounding 用它；图片搜索仍走千帆（qianfan_image_search）。每月 500 次免费额度，超出走订阅套餐/按量计费。可用 TRAVELGEN_DISABLE_WEB_SEARCH=1 关闭。"
     }
   ]
 }

@@ -10,7 +10,12 @@
 """
 from .conductor import run_agent_chat
 from .loop import run_brief_agent
-from .references import run_plan_agent, run_plan_confirm, run_reference_confirm
+from .references import (
+    run_plan_agent,
+    run_plan_confirm,
+    run_reference_confirm,
+    run_reference_search,
+)
 from .stages import (
     media_payload,
     public_voice_candidates,
@@ -27,6 +32,7 @@ __all__ = [
     "run_plan_agent",
     "run_plan_confirm",
     "run_reference_confirm",
+    "run_reference_search",
     "run_copywriting_agent",
     "run_copywriting_confirm",
     "run_storyboard_confirm",

@@ -196,6 +196,15 @@ export function uploadShotReference(pid, shotId, file) {
   })
 }
 
+// 给单个镜头换参考图：从平台图片素材库里选一张（后端复制成项目参考图并做 VLM 分析）
+export function setShotReferenceFromLibrary(pid, shotId, imageId) {
+  return request(`/api/projects/${pid}/shots/${shotId}/reference-from-library`, {
+    method: 'POST',
+    body: JSON.stringify({ image_id: imageId }),
+    signal: AbortSignal.timeout(180000),
+  })
+}
+
 // 新管线：一个 Segment 可包含多个 Shot，一次 Seedance 请求生成整段。
 export function generateSegments(pid, segmentIds) {
   return request(`/api/projects/${pid}/generate`, {
@@ -313,6 +322,11 @@ export function streamAgentPlanConfirm(pid, patch, opts) {
 // 阶段③：骨架 → 检索实景图 → 输出按镜头分组的选图卡
 export function streamAgentReferences(pid, payload = {}, opts) {
   return streamSSE(`/api/projects/${pid}/agent/references`, payload, opts)
+}
+
+// 阶段③-重新检索：补搜缺图镜头 / 换一批，只更新选图卡、不推进阶段
+export function streamAgentReferenceSearch(pid, payload = {}, opts) {
+  return streamSSE(`/api/projects/${pid}/agent/references/search`, payload, opts)
 }
 
 // 阶段③-确认：分析参考图并生成文案

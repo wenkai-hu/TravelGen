@@ -140,8 +140,13 @@ def analyze_image(provider: dict, image_path: str, prompt: str | None = None) ->
             if exc.code != 429 or attempt == 2:
                 raise last_error from exc
             time.sleep(2 * (attempt + 1))
-        except urllib.error.URLError as exc:
-            last_error = RuntimeError(f"连接 VLM 失败: {exc.reason}")
+        except OSError as exc:
+            # URLError / RemoteDisconnected（ConnectionResetError）/ TimeoutError 等瞬态网络问题都重试。
+            # RemoteDisconnected 在读响应体时对端断开，属于 ConnectionResetError 而不是 URLError，
+            # 之前这里只捕 URLError 会把它漏掉直接向上抛——图库模式下项目往往只有 1 张候选图，
+            # 一次瞬断就让整步「参考图分析」失败。
+            reason = getattr(exc, "reason", None) or str(exc)
+            last_error = RuntimeError(f"连接 VLM 失败: {reason}")
             if attempt == 2:
                 raise last_error from exc
             time.sleep(2 * (attempt + 1))

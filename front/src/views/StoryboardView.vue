@@ -27,6 +27,7 @@ import {
 } from "@phosphor-icons/vue";
 import { useProjectDraft } from "../composables/useProjectDraft";
 import DraftStatus from "../components/DraftStatus.vue";
+import ReferenceLibraryPicker from "../components/ReferenceLibraryPicker.vue";
 import {
   createRender,
   createStoryboard,
@@ -45,6 +46,7 @@ import {
   reopenPlan,
   selectBgm,
   selectVoice,
+  setShotReferenceFromLibrary,
   updateSegment,
   updateShot,
   uploadShotReference,
@@ -84,6 +86,10 @@ const uploadVoiceDescription = ref("");
 const shotRefInput = ref(null);
 const pendingRefShotId = ref(null);
 const refUploading = ref(null);
+// 更换镜头参考图拆成两个入口：本机上传（上面的 file input）/ 平台素材库选图（弹窗）
+const refLibraryOpen = ref(false);
+const refLibraryShot = ref(null);
+const refLibraryApplying = ref("");
 const editingShotId = ref(null);
 const editPrompt = ref("");
 const editNarration = ref("");
@@ -245,12 +251,36 @@ async function onShotRefPicked(event) {
   refUploading.value = shotId;
   try {
     await uploadShotReference(pid.value, shotId, file);
-    message.success(`Shot ${shotId} 的参考图已更换，请重新生成该镜头`);
+    message.success(`Shot ${shotId} 的参考图已更换，确认后请重新生成该镜头`);
     await refresh();
   } catch (error) {
     message.error(error.message || "更换参考图失败");
   } finally {
     refUploading.value = null;
+  }
+}
+
+/* 素材库选图：从平台已保存的图片素材库里挑一张替换该 Shot 的参考图。
+   与「上传本地图片」是两个独立入口，后端共用落盘/VLM/绑定逻辑。 */
+function openShotRefLibrary(shot) {
+  if (refUploading.value !== null || actionBusy.value) return;
+  refLibraryShot.value = shot;
+  refLibraryOpen.value = true;
+}
+
+async function applyShotRefFromLibrary(img) {
+  const shot = refLibraryShot.value;
+  if (!shot || !img?.id || refLibraryApplying.value) return;
+  refLibraryApplying.value = img.id;
+  try {
+    await setShotReferenceFromLibrary(pid.value, shot.shot_id, img.id);
+    refLibraryOpen.value = false;
+    message.success(`Shot ${shot.shot_id} 已从素材库更换参考图，确认后请重新生成该镜头`);
+    await refresh();
+  } catch (error) {
+    message.error(error.message || "从素材库更换参考图失败");
+  } finally {
+    refLibraryApplying.value = "";
   }
 }
 function stateFor(segment) {
@@ -1248,11 +1278,19 @@ async function replanShots() {
                       v-if="stateFor(segment).status === 'failed'"
                       size="small"
                       quaternary
-                      title="参考图含真人被平台拦截时，换一张不含正脸真人的图"
+                      title="从电脑里选一张不含正脸真人的图片上传"
                       :loading="refUploading === shot.shot_id"
                       :disabled="stateFor(segment).status === 'generating'"
                       @click="pickShotReference(shot)"
-                      >换参考图</NButton
+                      >上传参考图</NButton
+                    ><NButton
+                      v-if="stateFor(segment).status === 'failed'"
+                      size="small"
+                      quaternary
+                      title="从平台图片素材库里选一张不含正脸真人的图"
+                      :disabled="stateFor(segment).status === 'generating'"
+                      @click="openShotRefLibrary(shot)"
+                      >素材库选图</NButton
                     >
                   </div></template
                 >
@@ -1316,7 +1354,8 @@ async function replanShots() {
             {{ stateFor(segment).error || "生成失败，请重新生成此镜头" }}
           </p>
           <p v-if="isPrivacyError(segment)" class="privacy-hint">
-            参考图里含可识别的真人，被平台隐私安全审核拦截。请点上方「换参考图」上传一张不含正脸真人的照片，再重新生成该镜头。
+            参考图里含可识别的真人，被平台隐私安全审核拦截。请点上方「上传参考图」换成一张不含正脸真人的照片，
+            或从「素材库选图」里挑一张，再重新生成该镜头。
           </p>
         </section>
 
@@ -1545,6 +1584,13 @@ async function replanShots() {
         >
       </div>
     </NModal>
+    <!-- 更换 Shot 参考图 · 从平台图片素材库选图 -->
+    <ReferenceLibraryPicker
+      v-model:show="refLibraryOpen"
+      title="从素材库选参考图"
+      :busy-id="refLibraryApplying"
+      @select="applyShotRefFromLibrary"
+    />
   </div>
 </template>
 

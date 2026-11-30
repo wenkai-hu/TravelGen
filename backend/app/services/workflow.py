@@ -605,11 +605,18 @@ VLM_CONCURRENCY = 8
 PER_SHOT_TARGET = 6
 
 
-async def _run_reference_search(project: P.Project, note: dict | None = None):
+async def _run_reference_search(project: P.Project, note: dict | None = None,
+                                shot_indexes: list[int] | None = None,
+                                merge: bool = False):
     """按内容骨架的镜头需求分别搜图 → VLM 质量筛选 → 不足 6 张自动补搜一轮。
 
     note 是给心跳用的可变字典：这里把「已处理几个镜头 / 已筛出多少张」写进去，
     由 _run_with_heartbeat 拼进 progress 事件，用户能看出任务在推进。
+
+    shot_indexes / merge 供 agent 的「重新找图」使用（首轮搜图不传，语义不变）：
+    - shot_indexes：只重搜这几个镜头，避免为了补一个镜头把整轮搜图重跑一遍；
+    - merge：保留没被重搜的镜头的旧候选；被重搜的镜头如果这次一张都没搜到，
+      也把旧候选留下（补搜失败不能让用户已经选好的图消失）。
 
     两条硬性要求（之前踩过坑）：
     1. 任何同步网络调用（LLM 生成搜索词、千帆搜图）都必须走线程池。直接在这里调
@@ -623,22 +630,27 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
         note["text"] = text
 
     try:
-        provider = model_client.load_image_search_config()
+        # 搜图 provider：图片搜索用千帆（豆包搜索只做文字信息搜索，不搜图）。
+        image_provider = model_client.load_image_search_config()
         vlm_provider = model_client.load_vlm_config()
         project.status, project.progress, project.message = "searching_references", 8, "正在按镜头需求搜索实景图片"
         project.dump()
         city = project.request.get("city", "")
         location = project.request.get("location", "")
-        shots = (project.planning or {}).get("shot_wishlist") or []
-        # 用户改过骨架的镜头，其 search_queries 被清空，这里补生成（同步 LLM，必须进线程池）
-        missing = [shot for shot in shots if not shot.get("search_queries")]
-        if missing:
-            say(f"正在生成 {len(missing)} 个镜头的搜索词")
-            regenerated = await asyncio.gather(*(
-                asyncio.to_thread(reference_search.regenerate_shot_queries, city, location, shot)
-                for shot in missing))
-            for shot, queries in zip(missing, regenerated):
-                shot["search_queries"] = queries
+        all_shots = (project.planning or {}).get("shot_wishlist") or []
+        shots = all_shots
+        old_candidates = list(project.reference_candidates or [])
+        target_indexes = {int(index) for index in (shot_indexes or [])
+                          if index is not None} if shot_indexes else set()
+        if target_indexes:
+            shots = [
+                shot for shot in all_shots
+                if shot.get("shot_index") is not None
+                and int(shot["shot_index"]) in target_indexes
+            ]
+            if not shots:
+                raise RuntimeError(
+                    f"没有找到要重新检索的镜头：{sorted(target_indexes)}")
 
         total, done, found = len(shots), 0, 0
         counter = asyncio.Lock()
@@ -650,7 +662,7 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
         async def search_one_shot(shot: dict, vlm_slot: asyncio.Semaphore) -> list[dict]:
             nonlocal done, found
             batch = await asyncio.to_thread(
-                reference_search.search_shot_images, provider, city, location, shot,
+                reference_search.search_shot_images, image_provider, city, location, shot,
                 PER_SHOT_TARGET)
             passed = (await _vlm_screen(project, vlm_provider, batch, vlm_slot)
                       if vlm_provider else batch)
@@ -660,7 +672,7 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
                 shot2["search_queries"] = await asyncio.to_thread(
                     reference_search.regenerate_shot_queries, city, location, shot)
                 extra = await asyncio.to_thread(
-                    reference_search.search_shot_images, provider, city, location, shot2,
+                    reference_search.search_shot_images, image_provider, city, location, shot2,
                     PER_SHOT_TARGET - len(passed))
                 passed += (await _vlm_screen(project, vlm_provider, extra, vlm_slot)
                            if vlm_provider else extra)
@@ -678,7 +690,19 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
             return passed
 
         candidates: list[dict] = []
-        if provider:
+        per_shot_counts: dict[int, int] = {}
+        if image_provider:
+            # 用户改过骨架的镜头，其 search_queries 被清空，这里补生成（同步 LLM，必须进线程池）。
+            # search_queries 只有搜图会用到；纯图库（无搜图 provider）走 embedding 查询，
+            # 不需要它，所以放在 if image_provider 里，避免纯图库模式下白花一轮 LLM 调用。
+            missing = [shot for shot in shots if not shot.get("search_queries")]
+            if missing:
+                say(f"正在生成 {len(missing)} 个镜头的搜索词")
+                regenerated = await asyncio.gather(*(
+                    asyncio.to_thread(reference_search.regenerate_shot_queries, city, location, shot)
+                    for shot in missing))
+                for shot, queries in zip(missing, regenerated):
+                    shot["search_queries"] = queries
             if shots:
                 shot_slot = asyncio.Semaphore(SHOT_CONCURRENCY)
                 vlm_slot = asyncio.Semaphore(VLM_CONCURRENCY)
@@ -704,6 +728,9 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
                                     shot.get("shot_index"), result)
                     else:
                         candidates.extend(result)
+                        index = shot.get("shot_index")
+                        if index is not None:
+                            per_shot_counts[int(index)] = len(result)
                 # 全挂才整体失败；个别镜头失败不影响其它镜头出图
                 if not candidates:
                     first_error = next((r for r in results if isinstance(r, BaseException)), None)
@@ -713,7 +740,7 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
                 # 兜底：无 shot_wishlist（demo/异常）退回地点级搜索
                 say("按地点检索实景图")
                 candidates = await asyncio.to_thread(
-                    reference_search.search_images, provider, city, location,
+                    reference_search.search_images, image_provider, city, location,
                     project.request.get("theme", ""))
 
         unique, seen = [], set()
@@ -722,7 +749,25 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
             if url and url not in seen:
                 seen.add(url)
                 unique.append(candidate)
-        project.reference_candidates = unique
+        if merge and target_indexes:
+            # 只重搜部分镜头：其它镜头的候选原样保留；被重搜的镜头这次没搜到图时，
+            # 也保留它原来的候选（补搜失败不能把用户已经选好的图弄丢）。
+            def _still_useful(candidate: dict) -> bool:
+                index = candidate.get("shot_index")
+                if index is None:
+                    return True  # 用户上传的通用候选：任何镜头都能用
+                try:
+                    index = int(index)
+                except (TypeError, ValueError):
+                    return True
+                if index not in target_indexes:
+                    return True
+                return per_shot_counts.get(index, 0) == 0
+
+            preserved = [c for c in old_candidates if _still_useful(c)]
+            project.reference_candidates = unique + preserved
+        else:
+            project.reference_candidates = unique
         _register_user_candidates(project)
         # RAG 召回：从图片素材库按镜头需求检索最相关的历史图片，作为参考候选注入。
         # 优先语义向量（embedding + 余弦相似度），不可用时降级关键词；检索不到合适图片
@@ -742,12 +787,26 @@ async def _run_reference_search(project: P.Project, note: dict | None = None):
             except Exception:
                 pass
         if not project.reference_candidates:
-            raise RuntimeError("没有搜索到图片候选，请检查百度千帆配置或换一个更具体的景点名称")
+            raise RuntimeError("没有找到可用图片候选：图库中暂无该景点的实景图，可上传自己的照片或换一个更具体的景点名称")
         project.status, project.progress = "waiting_reference_confirm", 10
-        project.message = f"已按镜头需求搜图并筛选，共 {len(project.reference_candidates)} 张候选，请确认真实景点图片"
-        # 个别镜头没结果要明说：否则界面上只有 N-1 组图，用户会以为少搜了一个镜头
-        if empty_shots:
-            missing = sorted(set(empty_shots))
+        if merge:
+            project.message = (f"已重新检索实景图，共 {len(project.reference_candidates)} 张候选，"
+                               "请继续选图或确认")
+        else:
+            project.message = f"已按镜头需求搜图并筛选，共 {len(project.reference_candidates)} 张候选，请确认真实景点图片"
+        # 个别镜头没结果要明说（千帆 / 图库 RAG 两种来源统一兜底）：
+        # 该镜头没有「镜头专属候选」、且库里也没有「通用候选（用户上传）」才算空。
+        # 之前只在千帆分支里统计 empty_shots，禁掉千帆只剩图库时这里永远不触发，
+        # 用户只看到 N-1 组图却不知道为什么。
+        generic_available = any(c.get("shot_index") is None for c in project.reference_candidates)
+        missing = sorted({
+            s.get("shot_index") for s in all_shots
+            if s.get("shot_index") is not None
+            and not any(c.get("shot_index") == s.get("shot_index")
+                        for c in project.reference_candidates)
+            and not generic_available
+        })
+        if missing:
             summary = (f"镜头 {'、'.join(str(i) for i in missing)} 没有检索到可用图片，"
                        "可以在选图卡里单独补搜或上传自己的照片")
             project.message = f"{project.message}（{summary}）"

@@ -145,7 +145,7 @@ def _assign_missing_narration(shots: list[dict], copywriting: dict | None) -> No
 
 
 def attach_segment_plan(storyboard: dict, copywriting: dict | None = None) -> dict:
-    """每个 Shot 独占一张图；一次调用只生成该 Shot，超时长部分依次续写。"""
+    """一个 Shot 绑定一张参考图；同一张图可以复用到多个 Shot。"""
     if storyboard.get("storyboard_version") == 3:
         return _attach_legacy_segment_plan(storyboard, copywriting)
     shots = flatten_shots(storyboard)
@@ -154,14 +154,10 @@ def attach_segment_plan(storyboard: dict, copywriting: dict | None = None) -> di
     _assign_missing_narration(shots, copywriting)
     segments = []
     global_cursor = 0
-    used_refs: set[str] = set()
     for shot in shots:
         refs = shot.get("reference_asset_ids", [])
         if len(refs) != 1:
             raise ValueError(f"Shot {shot.get('shot_id')} 必须且只能绑定一张参考图")
-        if refs[0] in used_refs:
-            raise ValueError(f"参考图 {refs[0]} 已被其他 Shot 使用；每张图全片只能使用一次")
-        used_refs.add(refs[0])
         parts = split_shot_ms(_shot_ms(shot))
         narrations = _split_narration(str(shot.get("narration", "")), parts)
         shot["timeline_start_ms"] = global_cursor
@@ -305,8 +301,9 @@ def validate_segment_plan(storyboard: dict, expected_duration_ms: int | None = N
         errors.append("Shot 必须按原顺序连续且仅分配一次")
     if storyboard.get("storyboard_version", 0) >= 4:
         refs = [shot.get("reference_asset_ids", []) for shot in shots_list]
-        if any(len(item) != 1 for item in refs) or len({item[0] for item in refs if item}) != len(refs):
-            errors.append("每个 Shot 必须独占一张参考图")
+        # 同一张图允许被多个 Shot 复用；这里只要求每个 Shot 绑定且只绑定一张图
+        if any(len(item) != 1 for item in refs):
+            errors.append("每个 Shot 必须且只能绑定一张参考图")
         by_segment = {segment.get("segment_id"): segment for segment in segments}
         for shot in shots_list:
             part_ids = shot.get("segment_ids", [])

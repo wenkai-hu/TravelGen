@@ -23,6 +23,7 @@ import {
   streamAgentPlanConfirm,
   streamAgentReferenceConfirm,
   streamAgentReferences,
+  streamAgentReferenceSearch,
   streamAgentRender,
   streamAgentStoryboardConfirm,
   uploadVoice,
@@ -273,6 +274,30 @@ function markDownstreamStale(card) {
   }
 }
 
+// 后端 edit_* 会返回 invalidated（真正被作废的卡）；按它精确标失效，
+// 避免「只改风格也把参考图/文案标成失效」这种误伤。
+const INVALIDATED_CARD_KEYS = {
+  references: "references",
+  copywriting: "copywriting",
+  storyboard: "storyboard",
+  media: "media",
+  segments: "segmentResults",
+  finalVideo: "finalVideo",
+};
+
+function markCardsStale(cards) {
+  const keys = new Set(
+    (cards || []).map((card) => INVALIDATED_CARD_KEYS[card]).filter(Boolean),
+  );
+  if (!keys.size) return;
+  for (const m of messages.value) {
+    if (m.role !== "assistant") continue;
+    for (const key of keys) {
+      if (m[key]) m._stale = true;
+    }
+  }
+}
+
 export function handleEvent(m, ev) {
   switch (ev.type) {
     case "thinking_start":
@@ -369,6 +394,13 @@ export function handleEvent(m, ev) {
       };
       break;
     case "references": {
+      // 重新搜图会再出一张选图卡：旧卡的候选可能已经被替换/补搜，标失效，
+      // 避免用户点旧卡上的「确认参考图」提交一批已经不存在的候选图。
+      for (const prev of messages.value) {
+        if (prev !== m && prev.role === "assistant" && prev.references) {
+          prev._stale = true;
+        }
+      }
       m.references = {
         shots: ev.shots || [],
         recommended: ev.recommended || {},
@@ -436,7 +468,11 @@ export function handleEvent(m, ev) {
         };
       }
       owner._aiEdited = ev.summary || "已按你的要求修改";
-      markDownstreamStale(ev.card);
+      if (Array.isArray(ev.invalidated) && ev.invalidated.length) {
+        markCardsStale(ev.invalidated);
+      } else {
+        markDownstreamStale(ev.card);
+      }
       break;
     }
     case "rollback": {
@@ -453,6 +489,15 @@ export function handleEvent(m, ev) {
           owner._aiEdited = "";
         }
         markDownstreamStale(card);
+      }
+      break;
+    }
+    case "stage": {
+      // 服务端解析出的真实阶段：改文案/改骨架会让下游作废，前端 step 必须跟着回退，
+      // 否则输入框提示、卡片按钮和下一轮请求都会带着过期阶段。
+      const next = Number(ev.step);
+      if (Number.isInteger(next) && next >= 1 && next !== step.value) {
+        step.value = next;
       }
       break;
     }
@@ -659,6 +704,32 @@ export async function confirmReferenceSelection(m) {
       streamAgentReferenceConfirm(projectId.value, selection, { onEvent }),
     "copywriting",
   );
+}
+
+/* ────────────────────────── 阶段③-重新找图 ────────────────────────── */
+// 选图卡上的「补搜缺图镜头 / 重新找图」：走专门的重新检索接口，不经过编排模型，
+// 只更新选图卡、不推进阶段（模型那边的 search_references 工具共用同一段后端逻辑）。
+// 缺图镜头只有一个时只补搜该镜头，否则补搜所有缺图镜头；每个镜头都有图则整份换一批。
+export async function retryReferenceSearch(m) {
+  if (!projectId.value || sending.value || !m?.references) return false;
+  const missing = (m.references.shots || [])
+    .filter((g) => !(g.candidates || []).length)
+    .map((g) => g.shot_index)
+    .filter((index) => index !== null && index !== undefined);
+  const shotIndex = missing.length === 1 ? missing[0] : null;
+  const assistant = makeAssistant();
+  messages.value.push(assistant);
+  await streamInto(
+    assistant,
+    (onEvent) =>
+      streamAgentReferenceSearch(
+        projectId.value,
+        { shot_index: shotIndex },
+        { onEvent },
+      ),
+    "references",
+  );
+  return true;
 }
 
 /* ────────────────────────── 阶段④：文案 ────────────────────────── */
@@ -920,6 +991,42 @@ export function segmentResultsFromProject(project) {
   for (const scene of project?.storyboard?.scenes || []) {
     for (const shot of scene.shot_list || []) shots[shot.shot_id] = shot;
   }
+  // 参考图信息：优先用公开的 visual_assets.ref_images（url/地点名），
+  // 老项目没有时退回 reference_assets（cached_url/title）。
+  const refInfo = {};
+  for (const ref of project?.visual_assets?.ref_images || []) {
+    if (ref?.asset_id && ref.url) {
+      refInfo[ref.asset_id] = {
+        asset_id: ref.asset_id,
+        url: ref.url,
+        name: ref.name || "实景参考",
+      };
+    }
+  }
+  for (const asset of project?.reference_assets || []) {
+    if (asset?.asset_id && !refInfo[asset.asset_id]) {
+      const url = asset.cached_url || asset.image_url || "";
+      if (url) {
+        refInfo[asset.asset_id] = {
+          asset_id: asset.asset_id,
+          url,
+          name: asset.title || asset.place_name || "实景参考",
+        };
+      }
+    }
+  }
+  const referencesFor = (shotIds) => {
+    const out = [];
+    const seen = new Set();
+    for (const sid of shotIds) {
+      for (const assetId of shots[sid]?.reference_asset_ids || []) {
+        if (seen.has(assetId) || !refInfo[assetId]) continue;
+        seen.add(assetId);
+        out.push(refInfo[assetId]);
+      }
+    }
+    return out;
+  };
   return segments.map((segment) => {
     const result = results[segment.segment_id] || {};
     const shotIds = segment.shot_ids || [];
@@ -934,6 +1041,7 @@ export function segmentResultsFromProject(project) {
       duration_ms: segment.duration_ms || 0,
       narration: textFor("narration"),
       prompt: textFor("prompt"),
+      reference_images: referencesFor(shotIds),
     };
   });
 }

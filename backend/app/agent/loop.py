@@ -99,7 +99,7 @@ async def _real(provider, user_messages, draft):
                 args = {}
             yield {"type": "tool_call", "name": name, "arguments": args}
 
-            result, ok = tools.execute_tool(name, args)
+            result, ok = await tools.execute_tool_async(name, args)
             yield {"type": "tool_result", "name": name, "ok": ok,
                    "summary": tools.summarize_tool(name, result, ok)}
             msgs.append({"role": "tool", "tool_call_id": tc.get("id", ""),

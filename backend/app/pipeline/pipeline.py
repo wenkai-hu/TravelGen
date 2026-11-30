@@ -10,6 +10,8 @@ import asyncio, hashlib, json, os, re
 from . import model_client, validate as v
 from . import media_qc, segment_planner, visual_rag
 from . import demo as demo_mod
+# 注意：这里不能 `from . import grounding` —— _copywriting 里有同名局部变量 grounding（视觉档案文本）
+from .grounding import facts_for as grounding_facts
 from .demo import parse_script
 from .kb import knowledge_text, visual_assets
 from ..core.config import REPO
@@ -664,6 +666,10 @@ class PipelineRunner:
         chain = SCENE_STRUCTURES.get(task.request.get("scene_type"))
         if chain:
             prompt += f"\n内容结构建议（按场景模板组织 3-5 段）：{' → '.join(chain)}"
+        # 骨架阶段原来一条事实都不喂（纯靠模型参数知识）；这里补上知识库/联网检索，
+        # 没有来源时注入「禁止编造」的硬约束。与文案阶段共用同一 query，走缓存不重复计费。
+        facts = await grounding_facts(task.request)
+        prompt += "\n\n【事实参考（骨架里的人物/地点/典故要有依据；不确定就不要写成确定事实）】\n" + facts["text"]
         data, err = await self._ask_json([{"role": "system", "content": DIRECTOR_SYSTEM},
                                           {"role": "user", "content": prompt}])
         if data is None or not data.get("outline"):
@@ -677,6 +683,11 @@ class PipelineRunner:
         req.setdefault("language", "中文")
         language = (req.get("language") or "中文").strip() or "中文"
         knowledge = knowledge_text(req)
+        # 知识库没命中时补联网检索；都没有则换成「禁止编造」的约束（而不是让模型自由发挥）
+        facts = await grounding_facts(req)
+        if not facts["has_facts"] or facts["web_used"]:
+            knowledge = facts["text"] if not facts["kb_names"] else (
+                knowledge + "\n\n" + facts["text"])
         is_cn = is_chinese_language(language)
 
         def budget_hint(duration_s):
@@ -724,8 +735,10 @@ class PipelineRunner:
                                    {"role": "user", "content": RETRY_NOTE.format(errors="；".join(last_errors[:4]))}]
         if last_cw is None:
             raise RuntimeError(f"Copywriting 调用失败: {'；'.join(last_errors[:2])}")
-        # 重试后仍有超字/风格问题：文案可用，先出片再人工润色
-        print(f"[copywriting] 旁白仍有格式或风格问题，建议人工润色：{'；'.join(last_errors[:4])}")
+        # 重试后仍超字：按「字/秒」预算做一次确定性裁剪兜底，保证旁白不超时长；
+        # 风格问题（动作流水账/运营腔）无法靠裁剪修正，仍保留人工润色提示。
+        last_cw["paragraphs"] = _trim_paragraphs_to_budget(last_cw["paragraphs"], language)
+        print(f"[copywriting] 旁白已按预算裁剪兜底：{'；'.join(last_errors[:4])}")
         return last_cw, parse_script(last_cw)
 
     async def _storyboard(self, task):
@@ -990,6 +1003,36 @@ def narration_length_errors(paragraphs: list[dict], language: str = "") -> list[
         if limit and length > limit:
             errors.append(f"第{p.get('idx')}段（{p.get('duration_s')}s）{length}字，超过上限{limit}字")
     return errors
+
+
+def _trim_to_budget(text: str, limit: int) -> str:
+    """把一段旁白裁到 limit 字以内，尽量落在句末标点后，避免生硬截断。"""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    cut = 0
+    for i in range(len(head) - 1, -1, -1):
+        if head[i] in "。！？；…":
+            cut = i + 1
+            break
+    return head[:cut] if cut else head
+
+
+def _trim_paragraphs_to_budget(paragraphs: list[dict], language: str) -> list[dict]:
+    """中文旁白超预算时的确定性兜底：逐段裁到「字/秒」上限，保证旁白不超时长。"""
+    if not is_chinese_language(language):
+        return paragraphs
+    out = []
+    for p in paragraphs:
+        limit = narration_budget(p.get("duration_s"))
+        text = str(p.get("text", ""))
+        compact = re.sub(r"\s", "", text)
+        if limit and len(compact) > limit:
+            p = dict(p)
+            p["text"] = _trim_to_budget(text, limit)
+        out.append(p)
+    return out
 
 
 # 旁白不是分镜/动作脚本：这些词一旦出现就说明写跑偏了。

@@ -12,13 +12,26 @@
 backend/
 ├── main.py                    # 启动入口：uvicorn app.main:app
 ├── requirements.txt
-├── test_http_transport.py     # 单元测试（HTTP 传输层）
-├── test_library_storage.py    # 集成测试（SQLite 内存库，不依赖 MySQL）
-├── test_voice_upload.py       # 集成测试（上传音色）
-├── test_shot_reference.py     # 集成测试（单镜参考图）
-├── test_plan_reopen.py        # 集成测试（方案回退）
-├── test_copywriting_style.py  # 单元测试（旁白风格校验）
-├── tests/                     # 早期单元/集成测试（基于 mock，不联网）
+├── tests/                     # 全部单元/集成测试（unittest，不联网、不依赖 MySQL）
+│   ├── test_http_transport.py         # HTTP 传输层（curl/标准库双通道、密钥不入参数）
+│   ├── test_library_storage.py        # 项目/素材/音色持久化（SQLite 内存库）
+│   ├── test_voice_upload.py           # 上传音色转码/校验
+│   ├── test_shot_reference.py         # 单镜参考图替换
+│   ├── test_plan_reopen.py            # 方案回退
+│   ├── test_copywriting_parse.py      # 文案 JSON 解析与清洗
+│   ├── test_copywriting_style.py      # 旁白风格校验
+│   ├── test_seedance_submit.py        # Seedance 提交节流
+│   ├── test_voice_policy.py           # 音色版权/内容策略拒绝
+│   ├── test_agent_media.py            # Agent 音色/配乐选择卡
+│   ├── test_agent_narration.py        # Agent 解说兜底
+│   ├── test_agent_references.py       # Agent 选图卡候选
+│   ├── test_agent_v2.py               # Agent v2 编排（state/conductor/streaming）
+│   ├── test_agent_gallery_fixes.py    # 图库模式检索与 VLM 瞬断重试
+│   ├── test_session_history.py        # 会话历史列表
+│   ├── test_model_client.py           # provider 配置加载
+│   ├── test_visual_rag.py             # 视觉档案与检索
+│   ├── test_v1_visual_flow.py         # v1 管线全流程（mock）
+│   └── text_finetune/copy.md          # 旁白提示词案例
 └── app/
     ├── main.py                # FastAPI 应用工厂、lifespan、CORS、静态挂载
     ├── core/                  # 配置 / 常量 / 安全（无业务依赖）
@@ -98,7 +111,7 @@ python main.py
 - 登录：`POST /api/auth/register`、`POST /api/auth/login`（Bearer token 鉴权）。
 - 项目：`POST /api/projects`、`GET /api/projects`、`GET/PATCH/DELETE /api/projects/{pid}`、`POST /api/project-drafts`、`PATCH /api/projects/{pid}/draft`、`POST /api/projects/{pid}/start`、`POST /api/projects/{pid}/retry`。
 - 参考图：`GET /api/projects/{pid}/references`、`POST /api/projects/{pid}/reference-uploads`、`POST /api/projects/{pid}/references/confirm`。
-- 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/plan/reopen`（返回方案确认）、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`POST /api/projects/{pid}/shots/{shot_id}/reference-upload`（单镜头换参考图）、`PUT /api/projects/{pid}/segments/{segment_id}`。
+- 文案与分镜：`PUT /api/projects/{pid}/plan`、`POST /api/projects/{pid}/plan/reopen`（返回方案确认）、`POST /api/projects/{pid}/storyboard`、`POST /api/projects/{pid}/quick-storyboard`、`PUT /api/projects/{pid}/shots/{shot_id}`、`POST /api/projects/{pid}/shots/{shot_id}/reference-upload`（单镜头换参考图·本机上传）、`POST /api/projects/{pid}/shots/{shot_id}/reference-from-library`（单镜头换参考图·从图片素材库选）、`PUT /api/projects/{pid}/segments/{segment_id}`。
 - 生成：`POST /api/projects/{pid}/generate`、`GET /api/tasks/{task_id}`、`POST /api/projects/{pid}/shots/{shot_id}/regenerate`、`POST /api/projects/{pid}/segments/{segment_id}/regenerate`。
 - 音色：`GET /api/voice-presets`、`POST /api/projects/{pid}/voice-candidates`、`POST /api/projects/{pid}/voice-uploads`（上传自己的音色）、`PUT /api/projects/{pid}/voice`。
 - Agent 音色/配乐卡：`GET /api/projects/{pid}/agent/media`（预设 + 我的音色 + 候选 + 当前选择，含试听地址）、`GET /api/projects/{pid}/agent/voice-candidates`（自定义音色生成进度轮询）。
@@ -111,26 +124,30 @@ python main.py
 
 ## 测试
 
-不依赖 MySQL 的测试（用 SQLite 内存库 + mock 模型调用），`backend/` 根目录下：
+全部测试都在 `tests/` 下，基于标准库 `unittest`：用 SQLite 内存库 + mock 模型调用，不依赖 MySQL、不需要 provider Key、不联网（依赖 FFmpeg 的上传音色用例在缺少 FFmpeg 时自动跳过）。
 
 ```bash
 cd backend
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_http_transport.py -v
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_library_storage.py -v
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_voice_upload.py -v
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_shot_reference.py -v
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_plan_reopen.py -v
-..\.venv\Scripts\python.exe -m unittest discover -s . -p test_copywriting_style.py -v
+..\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v       # 全量（约 150 个用例）
+..\.venv\Scripts\python.exe -m unittest tests.test_library_storage -v   # 单个模块
 ```
+
+> 用 `discover` 时必须带 `-t .`（把 `backend/` 作为顶层目录），否则 `tests/` 里 `from app...` 的导入会失败。若 Windows 的 `%TEMP%` 不可写，用到临时目录的用例会报 `No usable temporary directory`，属于环境问题而非用例失败。
 
 - `test_http_transport.py`：HTTP 传输层（curl/标准库双通道、密钥不进进程参数）。
 - `test_library_storage.py`：项目/任务持久化、素材归档、跨用户隔离、音色复用、中断恢复、草稿启动等集成用例。
 - `test_voice_upload.py`：上传自己的音色（转码、入库、截断、静音/格式/时长校验、跨用户隔离）。
-- `test_shot_reference.py`：单镜参考图替换、非图片文件拒绝、镜头标脏。
+- `test_shot_reference.py`：单镜参考图替换（本机上传 / 素材库选图）、非图片文件拒绝、镜头标脏、跨用户素材不可见。
 - `test_plan_reopen.py`：从分镜/音色阶段退回方案确认，只回退状态，重新确认时才作废下游。
 - `test_copywriting_style.py`：旁白文案风格校验（动作清单、镜头术语会被拦下）。
+- `test_copywriting_parse.py`：文案模型直接返 JSON 时的解析、时间戳分配与清洗。
+- `test_seedance_submit.py`：Seedance 提交节流、限流/敏感内容/永久错误分类、账号暂停。
+- `test_voice_policy.py`：自定义音色被版权/内容策略拒绝时的提示与重试。
+- `test_agent_media.py` / `test_agent_narration.py` / `test_agent_references.py`：Agent 音色卡、解说兜底、选图卡候选不截断、选图卡手动上传按镜头进卡。
+- `test_agent_v2.py` / `test_session_history.py`：Agent v2 编排（state/conductor/streaming）与会话历史。
+- `test_model_client.py` / `test_visual_rag.py` / `test_v1_visual_flow.py` / `test_agent_gallery_fixes.py`：provider 配置、视觉档案、v1 管线全流程、图库模式检索与 VLM 瞬断重试。
 
-`tests/` 目录下保留早期基于 mock 的单元/集成测试（`test_model_client.py`、`test_visual_rag.py`、`test_v1_visual_flow.py`），不需要 provider Key。依赖真实 Key 与联网的一次性评测/冒烟脚本已移除。
+依赖真实 Key 与联网的一次性评测/冒烟脚本已移除；浏览器截图类验证脚本放在仓库根 `.test-tools/`（不入库）。
 
 ## 模式与落盘
 

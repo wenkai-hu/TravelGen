@@ -383,33 +383,49 @@ def _apply_visual_anchors(shot: dict, entry: dict) -> None:
         _strings(entry.get("unsupported_or_risky_shots")), 10)
 
 
+def _best_catalog_match(shot: dict, profile: dict, catalog: list[dict]) -> str | None:
+    """按内容相关性挑一张图（不排除已用过的图），用于参考图少于 Shot 时的复用。"""
+    ranked = {entry.get("asset_id"): i
+              for i, entry in enumerate(profile.get("view_catalog", []))}
+    best_id, best_key = None, None
+    for entry in catalog:
+        asset_id = entry.get("asset_id")
+        if not asset_id:
+            continue
+        key = (_catalog_score(shot, entry), -ranked.get(asset_id, 0))
+        if best_key is None or key > best_key:
+            best_id, best_key = asset_id, key
+    return best_id
+
+
 def bind_storyboard_references(storyboard: dict, profile: dict,
                                auto_order: bool = False) -> dict:
-    """为每个 Shot 绑定唯一实景图；参考图全片只使用一次。
+    """为每个 Shot 绑定实景图；同一张图可以复用到多个 Shot（不同镜头展现不同特点）。
 
-    auto_order=False（用户按镜头选图）时，严格按 shot 遍历顺序绑定第 i 张参考图
-    （忽略模型在分镜里乱写的 reference_asset_ids），保证「镜头顺序 = 选图顺序」，
-    不会出现参考图和提示词对不上。
-    auto_order=True（交给模型自己配）时，按内容相关性挑图。
+    auto_order=False（用户按镜头选图）时，按 shot 遍历顺序绑定参考图
+    （忽略模型在分镜里乱写的 reference_asset_ids），保证「镜头顺序 = 选图顺序」；
+    图不够时循环复用靠前的图。
+    auto_order=True（交给模型自己配）时，按内容相关性挑图；模型显式指定的图照单全收，
+    允许重复，漏掉的先补没用的图，没有新图可补时复用最相关的一张。
     """
     valid_ids = list(profile.get("reference_asset_ids", []))
     catalog = [entry for entry in profile.get("view_catalog", []) if entry.get("asset_id") in valid_ids]
     shots = [shot for scene in storyboard.get("scenes", []) for shot in scene.get("shot_list", [])]
     catalog_by_id = {entry["asset_id"]: entry for entry in catalog}
+    if not valid_ids:
+        raise ValueError("没有可用参考图")
 
     if not auto_order:
-        # 用户按镜头排定顺序：第 i 个 Shot 绑定第 i 张图
-        if len(shots) > len(valid_ids):
-            raise ValueError(f"参考图不足：{len(shots)} 个 Shot 只有 {len(valid_ids)} 张图")
+        # 用户按镜头排定顺序：第 i 个 Shot 绑定第 i 张图；Shot 比图多时循环复用
         for i, shot in enumerate(shots):
-            aid = valid_ids[i]
+            aid = valid_ids[i % len(valid_ids)]
             shot["place_id"] = profile.get("place_id")
             shot["reference_asset_ids"] = [aid]
             entry = catalog_by_id.get(aid, {})
             _apply_visual_anchors(shot, entry)
         return storyboard
 
-    # auto_order=True：按内容相关性挑图（模型分镜里挑好的照单全收，漏掉的按相关性补）
+    # auto_order=True：按内容相关性挑图（模型分镜里挑好的照单全收，允许重复使用）
     used_ids = set()
     for scene in storyboard.get("scenes", []):
         scene.setdefault("place_id", profile.get("place_id"))
@@ -418,12 +434,13 @@ def bind_storyboard_references(storyboard: dict, profile: dict,
             if isinstance(requested, list) and len(requested) > 1:
                 raise ValueError(f"Shot {shot.get('shot_id')} 只能引用一张参考图")
             selected = requested[0] if isinstance(requested, list) and requested and requested[0] in valid_ids else None
-            if selected in used_ids:
-                raise ValueError(f"参考图 {selected} 被多个 Shot 重复使用")
             if selected is None:
                 selected = _best_unused(shot, profile, catalog, used_ids)
             if selected is None:
-                raise ValueError("可用参考图不足：每个 Shot 必须独占一张图，请减少 Shot 数量")
+                # 参考图不够分：复用与画面最相关的一张，而不是直接失败
+                selected = _best_catalog_match(shot, profile, catalog)
+            if selected is None:
+                raise ValueError("可用参考图不足，请至少选择一张参考图")
             used_ids.add(selected)
             shot["place_id"] = profile.get("place_id")
             shot["reference_asset_ids"] = [selected]

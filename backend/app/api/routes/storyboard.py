@@ -7,6 +7,7 @@ import copy
 import os
 
 from fastapi import APIRouter, Depends, File, UploadFile
+from pydantic import BaseModel
 
 from ...domain import project as P
 from ...pipeline import model_client, segment_planner, visual_rag, vlm_client
@@ -134,12 +135,7 @@ async def update_shot(pid: str, shot_id: int, patch: ShotPatch, user: str = Depe
         unknown = [asset_id for asset_id in ids if asset_id not in valid_ids]
         if unknown:
             workflow._err(400, "invalid_param", f"参考图不存在或分析未完成: {unknown}")
-        if project.storyboard.get("storyboard_version", 0) >= 4:
-            used_elsewhere = {aid for item in segment_planner.flatten_shots(project.storyboard)
-                              if item.get("shot_id") != shot_id
-                              for aid in item.get("reference_asset_ids", [])}
-            if ids[0] in used_elsewhere:
-                workflow._err(400, "invalid_param", "这张参考图已被其他 Shot 使用；每张图全片只能使用一次")
+        # 同一张参考图允许被多个 Shot 复用（不同镜头可以展现同一张照片的不同特点）
         upd["reference_asset_ids"] = ids
     ok, errs, norm = v.validate_shot_patch(upd)
     if not ok:
@@ -194,49 +190,98 @@ async def update_shot(pid: str, shot_id: int, patch: ShotPatch, user: str = Depe
             "invalidated_segment_ids": invalidated_ids}
 
 
+class LibraryShotReferenceRequest(BaseModel):
+    """从平台图片素材库挑一张图作为某个 Shot 的参考图。"""
+    image_id: str
+
+
 @router.post("/projects/{pid}/shots/{shot_id}/reference-upload")
 async def replace_shot_reference(pid: str, shot_id: int,
                                  file: UploadFile | None = File(None),
                                  user: str = Depends(get_current_user)):
-    """给单个 Shot 换一张参考图（上传新图并做 VLM 分析）。
+    """给单个 Shot 换一张参考图（从本机上传图片）。
 
     平台的内容安全会拦截含真人的参考图（PrivacyInformation）。这个入口让用户不必
     推翻整个项目重来：换图后只作废该 Shot 所在 Segment，重新生成即可。
     """
     project = workflow._owned_project(pid, user)
-    workflow._require_storyboard(project)
+    # failed 也放行：服务中断/生成失败后用户仍要能换参考图再重试（同合成/生成接口）。
     workflow._state_guard(project, {"waiting_storyboard_confirm", "generating",
-                                    "video_ready", "completed"}, "更换参考图")
+                                    "video_ready", "completed", "failed"}, "更换参考图")
+    shot, shot_segment_ids = _shot_reference_context(project, shot_id)
+    if file is None or not file.filename:
+        workflow._err(400, "invalid_param", "请选择要上传的参考图")
+    data = await file.read(visual_rag.MAX_IMAGE_BYTES + 1)
+    return await _apply_shot_reference(project, shot_id, shot, shot_segment_ids,
+                                       data, file.filename)
+
+
+@router.post("/projects/{pid}/shots/{shot_id}/reference-from-library")
+async def replace_shot_reference_from_library(pid: str, shot_id: int,
+                                              req: "LibraryShotReferenceRequest",
+                                              user: str = Depends(get_current_user)):
+    """给单个 Shot 换一张参考图（从平台图片素材库里选）。
+
+    与「本机上传」共用同一套落盘 / VLM 分析 / 绑定逻辑：素材库里选中的图会被复制成本
+    项目不可变的参考图资产（原图之后被删/改名都不影响已生成的镜头）。
+    换图后只作废该 Shot 所在 Segment，重新生成即可。
+    """
+    project = workflow._owned_project(pid, user)
+    # failed 也放行：服务中断/生成失败后用户仍要能换参考图再重试（同合成/生成接口）。
+    workflow._state_guard(project, {"waiting_storyboard_confirm", "generating",
+                                    "video_ready", "completed", "failed"}, "更换参考图")
+    shot, shot_segment_ids = _shot_reference_context(project, shot_id)
+    if P.STORAGE is None:
+        workflow._err(503, "library_unavailable", "素材库尚未就绪，请稍后再试")
+    found = P.STORAGE.image_for_download(user, str(req.image_id or "").strip())
+    if not found:
+        workflow._err(404, "image_not_found", "素材库图片不存在或无权访问")
+    path, label = found
+    if not path.is_file():
+        workflow._err(404, "image_not_found", "素材库图片文件已丢失，请重新选择")
+    try:
+        data = await asyncio.to_thread(path.read_bytes)
+    except OSError as exc:
+        workflow._err(500, "image_read_failed", f"读取素材库图片失败：{exc}")
+    return await _apply_shot_reference(project, shot_id, shot, shot_segment_ids,
+                                       data, f"{label}{path.suffix}")
+
+
+def _shot_reference_context(project, shot_id: int):
+    """换参考图前的公共校验：Shot 存在、属于动态 Segment、该 Segment 没在生成中。"""
+    workflow._require_storyboard(project)
     shot = workflow._find_shot(project, shot_id)
     segment = segment_planner.segment_for_shot(project.storyboard, shot_id)
     if segment is None:
         workflow._err(409, "invalid_state", "该 Shot 不属于动态 Segment，请重新生成分镜")
     shot_segment_ids = shot.get("segment_ids") or [segment["segment_id"]]
     workflow._guard_segments_available(project, shot_segment_ids)
-    if file is None or not file.filename:
-        workflow._err(400, "invalid_param", "请选择要上传的参考图")
-    data = await file.read(visual_rag.MAX_IMAGE_BYTES + 1)
+    return shot, shot_segment_ids
+
+
+async def _apply_shot_reference(project, shot_id: int, shot: dict,
+                                shot_segment_ids: list[str], data: bytes,
+                                filename: str) -> dict:
+    """把一张图片落盘、做 VLM 分析并绑定为 Shot 参考图（本机上传 / 素材库选图共用）。
+
+    返回接口响应；副作用：只作废该 Shot 所在 Segment，并让旧成片退出权威状态。
+    """
     if not data:
-        workflow._err(400, "invalid_param", "上传的图片是空的")
+        workflow._err(400, "invalid_param", "参考图是空的")
     if len(data) > visual_rag.MAX_IMAGE_BYTES:
         workflow._err(413, "file_too_large",
                       f"图片不能超过 {visual_rag.MAX_IMAGE_BYTES // (1024 * 1024)}MB")
     request = project.request or {}
     try:
         asset = await asyncio.to_thread(
-            visual_rag.store_upload, pid, data,
+            visual_rag.store_upload, project.project_id, data,
             request.get("city", ""), request.get("location", ""),
-            os.path.basename(file.filename))
+            os.path.basename(str(filename or "")))
     except Exception as exc:
         workflow._err(400, "invalid_image", f"{type(exc).__name__}: {exc}")
 
     asset_id = asset["asset_id"]
-    used_elsewhere = {aid for item in segment_planner.flatten_shots(project.storyboard)
-                      if item.get("shot_id") != shot_id
-                      for aid in item.get("reference_asset_ids", [])}
-    if asset_id in used_elsewhere:
-        workflow._err(400, "invalid_param", "这张参考图已被其他 Shot 使用；每张图全片只能使用一次")
-
+    # 同一张参考图允许被多个 Shot 复用：不同镜头可以各自展现同一张照片的不同特点
     existing = next((item for item in project.reference_assets
                      if item.get("asset_id") == asset_id), None)
     asset = existing or asset
@@ -272,7 +317,7 @@ async def replace_shot_reference(pid: str, shot_id: int,
     project.message = f"Shot {shot_id} 的参考图已更换，请重新生成该镜头"
     project.dump()
     return {
-        "project_id": pid, "shot_id": shot_id, "status": "updated",
+        "project_id": project.project_id, "shot_id": shot_id, "status": "updated",
         "asset": {"asset_id": asset_id, "url": asset.get("cached_url"),
                   "name": asset.get("title") or "实景参考"},
         "invalidated_segment_ids": list(shot_segment_ids),

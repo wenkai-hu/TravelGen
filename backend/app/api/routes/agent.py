@@ -24,6 +24,7 @@ from ...agent import (
     run_plan_agent,
     run_plan_confirm,
     run_reference_confirm,
+    run_reference_search,
     run_render,
     run_storyboard_confirm,
 )
@@ -46,6 +47,11 @@ class AgentReferencesRequest(BaseModel):
 class AgentReferenceConfirmRequest(BaseModel):
     """selection: {"镜头序号": candidate_id} 或 {"镜头序号": [candidate_id, ...]}"""
     selection: dict = Field(default_factory=dict)
+
+
+class AgentReferenceSearchRequest(BaseModel):
+    """重新检索实景参考图：shot_index 省略时补搜缺图镜头（都有图则整份换一批）。"""
+    shot_index: int | None = None
 
 
 def _sse(events):
@@ -144,6 +150,20 @@ async def agent_references(pid: str, req: AgentReferencesRequest,
             yield event
 
     return _sse(events())
+
+
+@router.post("/projects/{pid}/agent/references/search")
+async def agent_reference_search(pid: str, req: AgentReferenceSearchRequest,
+                                 user: str = Depends(get_current_user)):
+    """阶段③：重新检索实景参考图（补搜缺图镜头 / 换一批）。
+
+    只更新选图卡、状态仍停在「待确认参考图」，绝不会因为「再找一下」推进到文案。
+    选图卡上的「补搜缺图镜头 / 重新找图」按钮走这里；一句话的对话走 /api/agent/chat
+    里的 search_references 工具，两条路径共用 references.run_reference_search。
+    """
+    project = workflow._owned_project(pid, user)
+    provider = model_client.load_config()
+    return _sse(run_reference_search(project, provider, req.shot_index))
 
 
 @router.post("/projects/{pid}/agent/references/confirm")

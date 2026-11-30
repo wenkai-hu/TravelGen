@@ -111,8 +111,20 @@ def load_vlm_config():
 
 
 def load_image_search_config():
-    """返回百度千帆图片搜索 provider；不可用返回 None。"""
+    """返回百度千帆图片搜索 provider；不可用返回 None。
+
+    注意：千帆额度只留给「按镜头搜实景图」；Agent 的联网搜索走方舟，不占用这份额度。
+    """
     return load_provider("qianfan_image_search")
+
+
+def load_doubao_search_config():
+    """返回豆包搜索（Search Infinity）provider；不可用返回 None。
+
+    只做文字信息搜索（文搜文，SearchType=web），供 Agent 的 web_search 工具与
+    工作台 grounding 使用。图片搜索仍走千帆（qianfan_image_search），豆包不参与搜图。
+    """
+    return load_provider("doubao_search")
 
 
 def load_embedding_config():

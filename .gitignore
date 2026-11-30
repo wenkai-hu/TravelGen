@@ -49,7 +49,6 @@ desktop.ini
 *.log
 .test-tools/
 test
-backend/tests
 
 # ===== 前端 =====
 front/node_modules/

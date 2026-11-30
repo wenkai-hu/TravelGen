@@ -10,6 +10,7 @@ import {
   useMessage,
 } from "naive-ui";
 import {
+  PhArrowsClockwise,
   PhCaretDown,
   PhCheck,
   PhFilmSlate,
@@ -35,7 +36,9 @@ import {
 } from "@phosphor-icons/vue";
 import logoUrl from "../images/logo.png";
 import MarkdownText from "../components/MarkdownText.vue";
+import ReferenceLibraryPicker from "../components/ReferenceLibraryPicker.vue";
 import {
+  addReferenceSource,
   createProject,
   createStoryboard,
   generateSegments,
@@ -43,6 +46,7 @@ import {
   getProject,
   mixRender,
   reopenPlan,
+  setShotReferenceFromLibrary,
   updateShot,
   uploadShotReference,
 } from "../api";
@@ -67,6 +71,7 @@ import {
   resumeMediaIfNeeded,
   resumeReferencesIfNeeded,
   retryCandidatePolling,
+  retryReferenceSearch,
   segmentResultsFromProject,
   selectMediaVoice,
   sendAgentMessage,
@@ -247,8 +252,22 @@ function displayValue(key, value) {
 
 const TOOL_LABELS = {
   kb_search: "检索文旅知识库",
+  // 本地知识库只覆盖十几个地标，查不到时 agent 会联网核实
+  web_search: "联网检索",
   ask_user: "向你确认信息",
   complete_brief: "整理创作参数",
+  // 项目模式（/agent/chat 编排者）的工具
+  read_state: "读取项目状态",
+  edit_plan: "修改内容骨架",
+  edit_copywriting: "修改旁白文案",
+  edit_storyboard: "修改分镜",
+  edit_media: "修改音色配乐",
+  rollback_to: "回退到之前的阶段",
+  search_references: "重新检索参考图",
+  rebuild_storyboard: "重新拆分镜",
+  generate_segments: "生成镜头",
+  compose_video: "合成成片",
+  advance: "推进下一步",
 };
 
 /* ────────────────────────── 首屏（DSH 式空态） ────────────────────────── */
@@ -477,10 +496,15 @@ function onRefThumbClick(m, group, candidate) {
 }
 
 // 缩略图的 title：说清楚这一下是「选中」还是「看大图」，避免和选图混淆；
-// 素材库召回的图额外标出来源，和网上检索的图区分开。
+// 素材库召回的图 / 自己上传的图额外标出来源，和网上检索的图区分开。
 function refThumbHint(m, group, candidate) {
   const name = candidate.title || "实景参考图";
-  const source = candidate.provider === "rag_library" ? "我的素材库" : "";
+  const source =
+    candidate.provider === "rag_library"
+      ? "我的素材库"
+      : candidate.provider === "user"
+        ? "我上传的图"
+        : "";
   const prefix = source ? `[${source}] ${name}` : name;
   if (m.references?.locked) return `${prefix} · 点击查看大图`;
   if (m.selection?.[group.shot_index] === candidate.candidate_id) {
@@ -513,8 +537,16 @@ function canConfirmRefs(m) {
   return (
     !sending.value &&
     !m.references?.locked &&
+    !m._stale &&
     selectedCount(m) > 0 &&
     !m.running
+  );
+}
+
+// 有镜头一张候选图都没有：选图卡上要能直接补搜，而不是只能上传自己的图。
+function hasMissingCandidates(m) {
+  return (m.references?.shots || []).some(
+    (g) => !(g.candidates || []).length,
   );
 }
 
@@ -523,6 +555,84 @@ function hasLibraryCandidate(m) {
   return (m.references?.shots || []).some((g) =>
     (g.candidates || []).some((c) => c.provider === "rag_library"),
   );
+}
+
+/* ── 手动上传自己的参考图 ──
+   候选图来自千帆检索（+ 素材库 RAG 召回），但真实景点照片经常还是用户自己拍的最准，
+   所以每个镜头都留一个「上传我的图」入口，和工作台 ReferenceSelectView 走同一个
+   /reference-uploads 接口：后端按镜头登记成 provider=user 的候选，确认时一起做 VLM 分析。
+   上传成功后直接追加到本镜头候选里并选中，不用整卡重拉（否则会丢掉未确认的手动改选）。 */
+const refUploadInput = ref(null);
+const refUploadTarget = ref(null); // { m, shotIndex }
+const refUploadingShot = ref(null); // 正在上传的镜头 shot_index，null = 空闲
+const MAX_REF_UPLOAD_BYTES = 12 * 1024 * 1024;
+
+function triggerRefUpload(m, group) {
+  if (!m?.references || m.references.locked || m._stale) return;
+  if (sending.value || refUploadingShot.value !== null) return;
+  refUploadTarget.value = { m, shotIndex: group.shot_index };
+  refUploadInput.value?.click();
+}
+
+async function onRefUploadPicked(event) {
+  const file = Array.from(event.target.files || [])[0];
+  event.target.value = "";
+  const target = refUploadTarget.value;
+  refUploadTarget.value = null;
+  if (!file || !target || !projectId.value) return;
+  // 有些系统给的 file.type 是空串，这种情况交给后端按图片内容校验，不一刀切拒掉
+  if (file.type && !/^image\//.test(file.type)) {
+    message.warning("请选择图片文件（JPG / PNG / WEBP）");
+    return;
+  }
+  if (file.size > MAX_REF_UPLOAD_BYTES) {
+    message.warning("参考图不能超过 12MB，请先压缩或裁剪");
+    return;
+  }
+  const { m, shotIndex } = target;
+  refUploadingShot.value = shotIndex;
+  try {
+    const res = await addReferenceSource(projectId.value, { file, shotIndex });
+    const candidate = res?.candidate;
+    if (!candidate?.candidate_id) {
+      throw new Error("图片已上传，但没拿到候选图，请刷新页面后再确认");
+    }
+    // 同一张图会命中内容寻址（candidate_id 相同），后端只认第一次的镜头绑定。
+    // 拿回来的绑定不是这次点的镜头时要说清楚，不能默默塞进这一组、让确认数和实际不一致。
+    if (
+      candidate.shot_index != null &&
+      Number(candidate.shot_index) !== Number(shotIndex)
+    ) {
+      message.warning(
+        `这张图已经绑在镜头 ${candidate.shot_index} 上了；一张图只能给一个镜头用，请换一张`,
+      );
+      return;
+    }
+    const group = (m.references?.shots || []).find(
+      (g) => g.shot_index === shotIndex,
+    );
+    if (group) {
+      // 同一张图重复上传会命中内容寻址、candidate_id 相同：只选中，不重复插卡
+      if (!group.candidates.some((c) => c.candidate_id === candidate.candidate_id)) {
+        group.candidates.push({
+          candidate_id: candidate.candidate_id,
+          // 上传图已落盘，优先用它自己那份静态 URL（和 _group_candidates 口径一致）
+          image_url: candidate.cached_url || candidate.image_url || res.url,
+          title: candidate.title || "我上传的图",
+          source_page_url: candidate.source_page_url || "",
+          provider: "user",
+        });
+        m.references.total = (m.references.total || 0) + 1;
+      }
+      if (!m.selection) m.selection = {};
+      m.selection[shotIndex] = candidate.candidate_id;
+    }
+    message.success(`镜头 ${shotIndex} 已加上你上传的图，并自动选中`);
+  } catch (e) {
+    message.error(e.message || "上传参考图失败");
+  } finally {
+    refUploadingShot.value = null;
+  }
 }
 
 /* ────────────────────────── 阶段④：文案 ────────────────────────── */
@@ -886,6 +996,64 @@ function pickSegmentReference(m, item) {
   segmentRefInput.value?.click();
 }
 
+/* 更换镜头参考图有两个独立入口：
+   1) 本机上传：选电脑里的图片（pickSegmentReference → 隐藏 file input）；
+   2) 素材库选图：从平台已保存的图片素材库挑一张（弹窗 → 后端复制成项目参考图）。
+   两条路径只替换参考图并作废该镜头所在 Segment，**不会自动重新生成**：
+   结果卡里先展示新参考图，等用户确认（可能还要改旁白/提示词）后手动点「重新生成」。 */
+const refLibraryOpen = ref(false);
+const refLibraryTarget = ref(null); // { m, segmentId, shotId }
+const refLibraryApplying = ref(""); // 正在应用的素材库图片 id
+
+// 换图后刷新结果卡：展示新参考图、状态变「需重新生成」，不触发视频生成。
+async function refreshAfterReferenceChange(m, notice) {
+  if (projectId.value) {
+    try {
+      const project = await getProject(projectId.value);
+      m.segmentResults = segmentResultsFromProject(project);
+      m.segmentCounts = {
+        completed: m.segmentResults.filter((it) => it.status === "completed").length,
+        failed: m.segmentResults.filter((it) => it.status === "failed").length,
+      };
+      // 参考图变了，旧成片不再是当前素材合成出来的，先收起「合成最终成片」入口
+      m.renderReady = false;
+    } catch {
+      /* 结果卡刷新失败不影响换图本身：用户刷新页面也能看到新参考图 */
+    }
+  }
+  message.success(`${notice}，确认无误后点「重新生成」`);
+}
+
+function openSegmentRefLibrary(m, item) {
+  if (!item.shot_ids?.length) return message.warning("这个镜头没有可更换的参考图");
+  if (segmentBusy.value || sending.value) return;
+  refLibraryTarget.value = {
+    m,
+    segmentId: item.segment_id,
+    shotId: item.shot_ids[0],
+  };
+  refLibraryOpen.value = true;
+}
+
+async function applySegmentRefFromLibrary(img) {
+  const target = refLibraryTarget.value;
+  if (!target || !img?.id || refLibraryApplying.value) return;
+  refLibraryApplying.value = img.id;
+  segmentBusy.value = target.segmentId;
+  segmentProgress.value = "正在应用素材库参考图…";
+  try {
+    await setShotReferenceFromLibrary(projectId.value, target.shotId, img.id);
+    refLibraryOpen.value = false;
+    await refreshAfterReferenceChange(target.m, "已从素材库更换参考图");
+  } catch (e) {
+    message.error(e.message || "从素材库更换参考图失败");
+  } finally {
+    refLibraryApplying.value = "";
+    segmentBusy.value = "";
+    segmentProgress.value = "";
+  }
+}
+
 /* ── 镜头产出后的再编辑：改旁白/提示词/时长 → 保存 → 重新生成 ──
    对齐原工作台的「编辑镜头 → updateShot → 单镜头重新生成」闭环；
    时长变化会重排全片时间线，此时按后端返回的 invalidated_segment_ids 全量重生成。 */
@@ -957,9 +1125,8 @@ async function onSegmentRefPicked(event) {
   segmentProgress.value = "正在分析新参考图…";
   try {
     await uploadShotReference(projectId.value, pending.shotId, file);
-    message.success("参考图已更换，开始重新生成该镜头");
-    await generateSegments(projectId.value, [pending.segmentId]);
-    await watchSegmentResults(pending.m);
+    // 只换图、不自动生成：先把新参考图展示在卡里，用户确认后再点「重新生成」
+    await refreshAfterReferenceChange(pending.m, "参考图已更新");
   } catch (e) {
     message.error(e.message || "更换参考图失败");
   } finally {
@@ -1216,6 +1383,16 @@ onBeforeUnmount(() => {
       tabindex="-1"
       aria-hidden="true"
       @change="onSegmentRefPicked"
+    />
+    <!-- 参考图卡「上传我的图」：和工作台一样按镜头上传自己的实景照片 -->
+    <input
+      ref="refUploadInput"
+      type="file"
+      class="media-file"
+      accept="image/*"
+      tabindex="-1"
+      aria-hidden="true"
+      @change="onRefUploadPicked"
     />
     <div class="stage" :class="{ hero: !started }">
       <!-- 打开历史会话时先读一下这条记录（读的是「接着聊」的现场，不是只读快照） -->
@@ -1626,10 +1803,37 @@ onBeforeUnmount(() => {
                     {{ m.references.shots.length }} 个镜头 · 已选
                     {{ selectedCount(m) }}/{{ m.references.shots.length }}
                   </span>
+                  <!-- 补搜/换图：走重新检索接口，只更新选图卡、不推进阶段
+                       （后端与对话里的 search_references 工具共用同一段逻辑） -->
+                  <button
+                    v-if="!m.references.locked && !m._stale"
+                    type="button"
+                    class="refs-retry"
+                    :disabled="sending"
+                    :title="
+                      hasMissingCandidates(m)
+                        ? '让 AI 补搜没有候选图的镜头'
+                        : '让 AI 按镜头重新检索一批实景图'
+                    "
+                    @click="retryReferenceSearch(m)"
+                  >
+                    <PhArrowsClockwise :size="12" />
+                    <span>{{
+                      hasMissingCandidates(m) ? "补搜缺图镜头" : "重新找图"
+                    }}</span>
+                  </button>
                 </div>
                 <p v-if="hasLibraryCandidate(m)" class="refs-legend">
                   <span class="refs-legend-badge">素材库</span>
                   角标的图来自你的图片素材库（按镜头画面语义召回），其余为网上检索的实景图
+                </p>
+                <!-- 手动上传：工作台早就有，agent 选图卡这里补上同样的入口 -->
+                <p
+                  v-if="!m.references.locked && !m._stale"
+                  class="refs-legend refs-upload-legend"
+                >
+                  <span class="refs-legend-badge upload">上传</span>
+                  每个镜头末尾的虚线格可以补自己拍的实景照片，确认后会和检索到的图一起做视觉理解
                 </p>
 
                 <div
@@ -1641,7 +1845,7 @@ onBeforeUnmount(() => {
                     <span class="ref-shot-no">镜头 {{ g.shot_index }}</span>
                     <span class="ref-shot-desc">{{ g.line }}</span>
                   </div>
-                  <div v-if="g.candidates.length" class="ref-thumbs">
+                  <div class="ref-thumbs">
                     <div
                       v-for="c in g.candidates"
                       :key="c.candidate_id"
@@ -1654,6 +1858,7 @@ onBeforeUnmount(() => {
                           on: m.selection?.[g.shot_index] === c.candidate_id,
                           locked: m.references.locked,
                           'from-library': c.provider === 'rag_library',
+                          'from-user': c.provider === 'user',
                         }"
                         :aria-pressed="
                           m.selection?.[g.shot_index] === c.candidate_id
@@ -1667,11 +1872,17 @@ onBeforeUnmount(() => {
                           loading="lazy"
                           referrerpolicy="no-referrer"
                         />
-                        <!-- 素材库 RAG 召回的图：角标标出来源，和网上搜到的图区分开 -->
+                        <!-- 来源角标：素材库召回 / 自己上传，和网上搜到的图区分开 -->
                         <span
-                          v-if="c.provider === 'rag_library'"
+                          v-if="
+                            c.provider === 'rag_library' ||
+                            c.provider === 'user'
+                          "
                           class="ref-badge"
-                          >素材库</span
+                          :class="{ 'ref-badge-user': c.provider === 'user' }"
+                          >{{
+                            c.provider === "user" ? "我的图" : "素材库"
+                          }}</span
                         >
                         <span
                           v-if="m.selection?.[g.shot_index] === c.candidate_id"
@@ -1691,8 +1902,31 @@ onBeforeUnmount(() => {
                         <PhMagnifyingGlass :size="12" weight="bold" />
                       </button>
                     </div>
+                    <span v-if="!g.candidates.length" class="ref-empty"
+                      >这个镜头没有检索到图片，可以上传自己的图</span
+                    >
+                    <!-- 和工作台一致：千帆检索 / 素材库召回之外，每个镜头都能补自己的实景照片 -->
+                    <button
+                      v-if="!m.references.locked && !m._stale"
+                      type="button"
+                      class="ref-upload"
+                      :disabled="sending || refUploadingShot !== null"
+                      :title="`为镜头 ${g.shot_index} 上传自己的实景图（JPG / PNG / WEBP，≤12MB）`"
+                      @click="triggerRefUpload(m, g)"
+                    >
+                      <PhSpinnerGap
+                        v-if="refUploadingShot === g.shot_index"
+                        :size="17"
+                        class="ref-upload-spin"
+                      />
+                      <PhUploadSimple v-else :size="17" />
+                      <span>{{
+                        refUploadingShot === g.shot_index
+                          ? "上传中…"
+                          : "上传我的图"
+                      }}</span>
+                    </button>
                   </div>
-                  <div v-else class="ref-empty">这个镜头没有检索到图片</div>
                 </div>
 
                 <NButton
@@ -2314,7 +2548,23 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
 
-                  <!-- 操作区：已生成 / 失败 / 待重生成的镜头都能改、重生成、换参考图 -->
+                  <!-- 当前参考图：换图后先把选中的图展示在这里，用户确认后再点「重新生成」 -->
+                  <div v-if="item.reference_images?.length" class="shot-result-refs">
+                    <span class="shot-result-refs-label">参考图</span>
+                    <img
+                      v-for="ref in item.reference_images"
+                      :key="ref.asset_id"
+                      class="shot-result-ref"
+                      :src="ref.url"
+                      :alt="ref.name"
+                      :title="ref.name"
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                    />
+                  </div>
+
+                  <!-- 操作区：已生成 / 失败 / 待重生成的镜头都能改、重生成、换参考图
+                       （换参考图分「本机上传」和「素材库选图」两个独立入口） -->
                   <div
                     v-if="!['generating', 'pending'].includes(item.status)"
                     class="shot-result-actions"
@@ -2350,11 +2600,20 @@ onBeforeUnmount(() => {
                         >取消</NButton
                       >
                     </template>
+                    <!-- 更换参考图拆成两个入口：本机上传 / 平台素材库选图 -->
                     <NButton
                       size="tiny"
                       :disabled="!!segmentBusy || sending"
+                      title="从电脑里选择一张图片上传"
                       @click="pickSegmentReference(m, item)"
-                      >更换参考图</NButton
+                      >上传参考图</NButton
+                    >
+                    <NButton
+                      size="tiny"
+                      :disabled="!!segmentBusy || sending"
+                      title="从平台已保存的图片素材库里选一张"
+                      @click="openSegmentRefLibrary(m, item)"
+                      >素材库选图</NButton
                     >
                   </div>
                 </div>
@@ -2474,7 +2733,7 @@ onBeforeUnmount(() => {
             :autosize="{ minRows: 1, maxRows: 8 }"
             :placeholder="
               step >= 8
-                ? '成片已生成，可继续让我改，或问我问题'
+                ? '成片已生成，可让我改、问我，或说「重新合成」'
                 : step === 7
                   ? '说「继续」合成成片，或让我改、问我'
                   : step === 6
@@ -2484,7 +2743,7 @@ onBeforeUnmount(() => {
                       : step === 4
                         ? '说「确认文案」，或让我改写文案'
                         : step === 3
-                          ? '说「确认参考图」，或让我换图'
+                          ? '说「确认参考图」，或让我重新找图/换图'
                           : step === 2
                             ? '说「确认骨架」，或让我改骨架'
                             : started
@@ -2575,6 +2834,14 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </Teleport>
+
+    <!-- 更换镜头参考图 · 从平台图片素材库选图 -->
+    <ReferenceLibraryPicker
+      v-model:show="refLibraryOpen"
+      title="从素材库选参考图"
+      :busy-id="refLibraryApplying"
+      @select="applySegmentRefFromLibrary"
+    />
   </div>
 </template>
 
@@ -3029,6 +3296,28 @@ onBeforeUnmount(() => {
 .refs-icon { color: var(--color-primary); flex: none; }
 .refs-title { font-size: var(--fs-body); font-weight: 600; }
 .refs-meta { margin-left: auto; font-size: 11.5px; color: var(--ink-tertiary); }
+/* 补搜/换图：安静的次级按钮，别和底部「确认参考图」抢主按钮 */
+.refs-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  line-height: 20px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.refs-retry:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary-deep);
+  background: var(--color-primary-soft, rgba(46, 125, 112, 0.06));
+}
+.refs-retry:disabled { opacity: 0.55; cursor: not-allowed; }
 /* 来源说明：素材库 RAG 召回是「你自己的图」，和网上检索的图混排时要说清楚 */
 .refs-legend {
   display: flex;
@@ -3048,6 +3337,12 @@ onBeforeUnmount(() => {
   font-size: 10px;
   line-height: 16px;
   letter-spacing: 0.5px;
+}
+/* 手动上传说明的角标：虚线框，和实心「素材库」角标区分开 */
+.refs-legend-badge.upload {
+  border: 1px dashed var(--border-dashed);
+  background: transparent;
+  color: var(--ink-tertiary);
 }
 .ref-shot { display: flex; flex-direction: column; gap: 7px; }
 .ref-shot-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-secondary); }
@@ -3137,7 +3432,39 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .ref-thumb.from-library { box-shadow: inset 0 0 0 1px var(--color-primary-fade); }
-.ref-empty { font-size: 12px; color: var(--ink-tertiary); }
+.ref-thumb.from-user { box-shadow: inset 0 0 0 1px var(--color-gold-light); }
+/* 用户自己上传的图：金色角标，和素材库（主色）一眼分开 */
+.ref-badge.ref-badge-user {
+  background: linear-gradient(110deg, var(--color-gold), var(--color-gold-ink));
+}
+/* 「上传我的图」：和缩略图同尺寸的虚线格子，对齐工作台 ReferenceSelectView 的上传卡片 */
+.ref-upload {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 132px;
+  height: 88px;
+  padding: 0;
+  border: 1.5px dashed var(--border-dashed);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--ink-tertiary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.ref-upload:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-primary-fade);
+}
+.ref-upload:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.ref-upload:disabled { cursor: progress; opacity: 0.75; }
+.ref-upload-spin { animation: spin 1s linear infinite; }
+.ref-empty { align-self: center; font-size: 12px; color: var(--ink-tertiary); }
 .refs-confirm { letter-spacing: 1px; }
 
 /* ── 参考图大图：全屏观片灯箱（点击缩略图放大） ── */
@@ -3584,6 +3911,26 @@ onBeforeUnmount(() => {
 .shot-result-prompt b { font-weight: 650; }
 .shot-result-copy { display: flex; flex-direction: column; gap: 2px; }
 .shot-result-edit { display: flex; flex-direction: column; gap: 6px; }
+/* 当前参考图：换图后先在这里展示，确认后再手动重新生成 */
+.shot-result-refs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.shot-result-refs-label {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+.shot-result-ref {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
 .shot-result-actions {
   display: flex;
   flex-wrap: wrap;

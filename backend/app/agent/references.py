@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from ..domain import project as P
 from ..schemas import BriefPatch
 from ..services import workflow
 from .stages import _copywriting_payload, _narrate
@@ -241,6 +242,140 @@ async def _search_and_emit_references(project, provider):
     ):
         yield {"type": "narration", "text": text}
 
+    yield {"type": "done", "status": "awaiting_reference_confirm",
+           "total": total, "shot_count": len(groups)}
+
+
+async def run_reference_search(project, provider, shot_index: int | None = None):
+    """阶段③：重新检索实景参考图（补搜缺图镜头 / 换一批）。
+
+    用户说「再找一下参考图」「这几张不对，重新搜搜」时走这里。与首轮搜索的差别：
+
+    - 默认只补搜「还没有候选图」的镜头，其它镜头已经挑好的候选原样保留；
+    - 传 shot_index 时只重搜那一个镜头；
+    - 每个镜头都已经有图时，才整份重搜（「换一批」），旧图由旧选图卡保留在会话里；
+    - 搜完重新输出一张选图卡，状态仍停在「待确认参考图」——只更新候选，绝不推进到文案。
+
+    之前没有这个入口，模型只能用 rollback_to + advance「假装重搜」，结果把只选了
+    1 张图的选图状态直接确认掉、跳到文案（线上事故：参考图没搜到时用户说「再去找
+    一下参考图」，流程却自动到了下一步）。
+    """
+    if project.status == "waiting_brief_confirm":
+        yield {"type": "error",
+               "message": "内容骨架还没确认：先确认骨架，我才能按镜头去搜实景图"
+                          "（回我一句「确认骨架」即可）"}
+        yield {"type": "done", "status": "awaiting_brief_confirm"}
+        return
+    if project.status not in ("waiting_reference_confirm", "searching_references", "failed"):
+        yield {"type": "error",
+               "message": "当前不在选图阶段，不能重新检索参考图；"
+                          "要重做选图请先让我回退到「实景参考图」这一步"}
+        yield {"type": "done", "status": "awaiting_input"}
+        return
+    if P.active_segment_ids(project):
+        yield {"type": "error", "message": "镜头正在生成中，暂时不能重新检索参考图"}
+        yield {"type": "done", "status": "awaiting_input"}
+        return
+
+    shots = (project.planning or {}).get("shot_wishlist") or []
+    if not shots:
+        yield {"type": "error", "message": "内容骨架里还没有镜头需求，无法检索实景图"}
+        yield {"type": "done", "status": "awaiting_input"}
+        return
+
+    groups = _group_candidates(project)
+    empty = [g["shot_index"] for g in groups
+             if g["shot_index"] is not None and not g["candidates"]]
+    requested = None
+    if shot_index is not None:
+        try:
+            requested = int(shot_index)
+        except (TypeError, ValueError):
+            yield {"type": "error", "message": "要重搜的镜头序号必须是数字"}
+            yield {"type": "done", "status": "awaiting_reference_confirm"}
+            return
+        if requested not in [s.get("shot_index") for s in shots]:
+            yield {"type": "error", "message": f"镜头 {requested} 不在当前内容骨架里，无法检索"}
+            yield {"type": "done", "status": "awaiting_reference_confirm"}
+            return
+        targets, merge = [requested], True
+    elif empty:
+        targets, merge = [int(index) for index in empty], True
+    else:
+        targets = [int(s["shot_index"]) for s in shots if s.get("shot_index") is not None]
+        merge = False
+
+    before = list(project.reference_candidates or [])
+    before_ids = {c.get("candidate_id") for c in before}
+    started_at = int(time.time() * 1000)
+    if requested is not None:
+        label = f"重新检索镜头 {requested} 的实景图"
+    elif merge:
+        label = f"补搜镜头 {'、'.join(str(index) for index in targets)} 的实景图"
+    else:
+        label = "重新检索全部镜头的实景图"
+    yield {"type": "phase", "text": label, "started_at": started_at}
+
+    note: dict = {}
+    async for ev in _run_with_heartbeat(
+        workflow._run_reference_search(
+            project, note, shot_indexes=targets, merge=merge),
+        label, note=note, started_at=started_at,
+    ):
+        yield ev
+
+    after = list(project.reference_candidates or [])
+    after_ids = {c.get("candidate_id") for c in after}
+    new_count = len(after_ids - before_ids)
+    failed = project.status == "failed"
+
+    if failed or new_count == 0:
+        # 没有新图：把候选恢复成原样、状态退回选图，别让一次失败的补搜把已有皮图弄丢，
+        # 更不能借机推进阶段。
+        detail = ""
+        if failed:
+            detail = str(project.message or "").strip()
+        project.reference_candidates = before
+        project.status, project.progress = "waiting_reference_confirm", 10
+        if before:
+            project.message = "这次没有检索到新的实景图，已保留原来的候选"
+        else:
+            project.message = ("没有找到可用图片候选：可以上传自己的照片，"
+                               "或换一个更具体的景点名称")
+        project.dump()
+        reason = f"（{detail[:120]}）" if detail else ""
+        yield {"type": "error",
+               "message": f"{project.message}{reason}；可以让我换个关键词再找，或直接上传自己的图"}
+        yield {"type": "done", "status": "awaiting_reference_confirm"}
+        return
+
+    groups = _group_candidates(project)
+    total = sum(len(g["candidates"]) for g in groups)
+    yield {
+        "type": "references",
+        "shots": groups,
+        # 和首轮选图卡一致：每个镜头默认选中新结果里排序最靠前的一张
+        "recommended": {str(g["shot_index"]): (g["candidates"][0]["candidate_id"]
+                                              if g["candidates"] else None)
+                        for g in groups},
+        "total": total,
+    }
+    still_missing = [g["shot_index"] for g in groups
+                     if g["shot_index"] is not None and not g["candidates"]]
+    if still_missing:
+        fallback = (f"又找到 {new_count} 张新图，但镜头 "
+                    f"{'、'.join(str(index) for index in still_missing)} 还是没搜到，"
+                    "你可以上传自己的照片，或让我换个关键词再试。")
+    else:
+        fallback = "又找了一批实景图，已经更新在上面的选图卡里，你接着挑就行。"
+    async for text in _narrate(
+        provider,
+        f"用户觉得参考图不够/不合适，你重新检索了实景图，新增 {new_count} 张。"
+        + (f"镜头 {'、'.join(str(index) for index in still_missing)} 仍然没有结果。" if still_missing else "")
+        + "用 1-2 句请用户继续选图或确认；这次只更新了选图卡，没有推进到下一步。",
+        fallback,
+    ):
+        yield {"type": "narration", "text": text}
     yield {"type": "done", "status": "awaiting_reference_confirm",
            "total": total, "shot_count": len(groups)}
 

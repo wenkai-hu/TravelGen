@@ -6,10 +6,11 @@ parameters 自行了解，系统提示里不写死。这是「真 agent」与「
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 from ..core import constants
-from ..pipeline import kb
+from ..pipeline import kb, web_search
 
 # complete_brief 的参数 schema 直接对齐 GenerateRequest（schemas/project.py）
 COMPLETE_BRIEF_SCHEMA = {
@@ -39,10 +40,31 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "kb_search",
-            "description": "检索浙江文旅知识库，用于确认/消歧地点、补充事实素材。",
+            "description": "检索浙江文旅知识库（本地、只覆盖十几个常见地标），用于确认/消歧地点、补充事实素材。查不到时改用 web_search。",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string", "description": "检索关键词"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "联网搜索真实网络信息（走豆包搜索），用于本地知识库查不到的地点、"
+                "小众景点、最新活动与时效性事实。使用前先 kb_search；kb_search 无匹配时改用本工具。"
+                "返回标题、链接与摘要，结论要基于这些结果，不要编造；"
+                "若返回「不可用/额度用尽」，如实告诉用户，不要假装搜过。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "搜索关键词，带上城市/景点名更准，如「杭州西湖 绿水芙蓉亭」"},
+                    "top_k": {"type": "integer", "minimum": 1, "maximum": 10,
+                              "description": "返回条数，默认 5"},
+                },
                 "required": ["query"],
             },
         },
@@ -149,15 +171,40 @@ def _kb_hits(args: dict) -> dict:
     return {"hits": hits, "note": "" if hits else "知识库无匹配"}
 
 
+def _web_hits(args: dict) -> tuple[dict, bool]:
+    """联网检索。成功返回结果列表；不可用时 ok=False，让模型如实说明而不是编造。"""
+    query = str(args.get("query") or "").strip()
+    try:
+        top_k = int(args.get("top_k") or web_search.DEFAULT_TOP_K)
+    except (TypeError, ValueError):
+        top_k = web_search.DEFAULT_TOP_K
+    payload = web_search.search(query, top_k=max(1, min(10, top_k)))
+    if payload.get("error"):
+        return {"query": payload.get("query", query), "results": [],
+                "error": payload["error"]}, False
+    return {"query": payload["query"], "provider": payload["provider"],
+            "results": payload["results"],
+            "note": "" if payload["results"] else "未检索到相关结果"}, True
+
+
 def execute_tool(name: str, args: dict) -> tuple[dict, bool]:
     """执行工具，返回 (result, ok)。result 会作为 tool 消息回传模型。"""
     if name == "kb_search":
         return _kb_hits(args), True
+    if name == "web_search":
+        return _web_hits(args)
     if name == "ask_user":
         return {"acknowledged": True, "questions": args.get("questions") or []}, True
     if name == "complete_brief":
         return {"accepted": True}, True
     return {"error": f"未知工具: {name}"}, False
+
+
+async def execute_tool_async(name: str, args: dict) -> tuple[dict, bool]:
+    """异步执行工具：联网检索是同步网络调用，必须走线程池，否则会卡住事件循环。"""
+    if name == "web_search":
+        return await asyncio.to_thread(execute_tool, name, args)
+    return execute_tool(name, args)
 
 
 def summarize_tool(name: str, result: dict, ok: bool) -> str:
@@ -170,6 +217,12 @@ def summarize_tool(name: str, result: dict, ok: bool) -> str:
             return result.get("note") or "知识库无匹配"
         names = "、".join(h["name"] for h in hits[:3])
         return f"命中 {len(hits)} 条：{names}"
+    if name == "web_search":
+        results = result.get("results") or []
+        if not results:
+            return result.get("note") or "未检索到相关结果"
+        titles = "、".join((item.get("title") or "")[:18] for item in results[:3])
+        return f"联网命中 {len(results)} 条：{titles}"
     if name == "ask_user":
         return f"提出 {len(result.get('questions') or [])} 个问题"
     if name == "complete_brief":
