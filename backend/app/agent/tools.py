@@ -146,7 +146,7 @@ DEFAULTS = {
     "duration_s": 60,
     "aspect_ratio": "9:16",
     "resolution": "1080p",
-    "video_model": "seedance-2.5",
+    "video_model": "seedance-2.0",
     "description": "",
     "mode": "story",
     "language": "中文",

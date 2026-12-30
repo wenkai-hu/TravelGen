@@ -706,26 +706,6 @@ class Library:
                 return self.asset_path(image.storage_key), label
             return None
 
-    def import_legacy(self, root):
-        """幂等导入：不覆盖已有数据库行，也不复活已删除记录。"""
-        import json
-
-        counts = {"projects": 0, "tasks": 0, "skipped": 0}
-        for file in sorted((root / "projects").glob("p_*.json")):
-            try:
-                counts["projects"] += bool(self.save_project(json.loads(file.read_text(encoding="utf-8")), importing=True))
-            except (ValueError, KeyError, OSError):
-                counts["skipped"] += 1
-                log.warning("Skipped invalid legacy project: %s", file.name)
-        for folder, kind in (("voice_tasks", "voice"), ("segment_tasks", "segment"), ("render_tasks", "render")):
-            for file in sorted((root / folder).glob("*.json")):
-                try:
-                    counts["tasks"] += bool(self.save_task(json.loads(file.read_text(encoding="utf-8")), kind, importing=True))
-                except (ValueError, KeyError, OSError):
-                    counts["skipped"] += 1
-                    log.warning("Skipped invalid legacy task: %s", file.name)
-        return counts
-
     def interrupt_unfinished(self):
         """单进程 MVP：保留已完成结果，把卡住的任务标记失败供显式重试。"""
         with Session(self.engine) as db, db.begin():

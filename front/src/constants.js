@@ -20,17 +20,24 @@ export const SCENE_TYPES = [
 ]
 
 export const ASPECT_RATIOS = ['9:16', '16:9', '1:1']
+// 只对外提供 720p / 1080p 两档（480p 已下线：对成片画质没有意义）
 export const RESOLUTIONS = ['720p', '1080p']
-// 视频模型及各自支持的分辨率（fast 版最高 720p，1080p 会被接口 400 拒绝）。
-// 与后端 backend/app/pipeline/ark_client.py 的 MODEL_RESOLUTIONS 保持一致；
-// 真正生效的模型仍以 experiments/config.json 为准，这里是展示与前端校验用。
-export const VIDEO_MODELS = ['seedance-2.5', 'seedance-2.0']
+// 视频模型档位
+export const VIDEO_MODELS = ['seedance-2.5', 'seedance-2.0', 'h3']
+// 分辨率选项：三个档位统一给 720p / 1080p 两档。
+// 注意 2.0-fast 与自建 MiniMax H3 实际最高只到 720p —— 后端建项目时会把 1080p
+// 自动收敛到 720p 并在项目提示里说明（见 workflow._align_video_resolution），
+// 所以界面上不再按模型裁剪选项，避免出现「选了某个模型就没有 1080p」的情况。
 export const VIDEO_MODEL_RESOLUTIONS = {
   'seedance-2.5': ['720p', '1080p'],
-  'seedance-2.0': ['480p', '720p'],
+  'seedance-2.0': ['720p', '1080p'],
+  'h3': ['720p', '1080p'],
 }
 export function resolutionsForModel(videoModel) {
   return VIDEO_MODEL_RESOLUTIONS[videoModel] || RESOLUTIONS
+}
+export function videoModelLabel(m) {
+  return m === 'h3' ? 'MiniMax H3' : `Seedance ${m.replace('seedance-', '')}`
 }
 
 // 时长：与后端 schemas.py Field(60, ge=15, le=120) 对齐

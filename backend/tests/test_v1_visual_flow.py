@@ -322,6 +322,8 @@ class VisualFlowTests(unittest.IsolatedAsyncioTestCase):
             {"scenes": [{"shot_list": _shots([20])}]})
         runner = PipelineRunner()
         runner.seedance = {"model": "test", "resolution": "720p"}
+        # 用假的 2.0 provider 跑这段；把 2.5 置空，避免本地 config.json 里配了 2.5 时被优先选中
+        runner.seedance_25 = None
         with tempfile.TemporaryDirectory() as folder:
             image_path = Path(folder) / "ref.png"
             image_path.write_bytes(b"image")
@@ -389,7 +391,10 @@ class VisualFlowTests(unittest.IsolatedAsyncioTestCase):
                 "segments": ["seg_01"], "voice_reference_sha256": "voice-v1", "voice_version": 1,
             })
             runner = PipelineRunner()
+            # 三个视频档位全部置空 → 走「模拟占位视频」分支（本用例只验证音轨与合成）
             runner.seedance = None
+            runner.seedance_25 = None
+            runner.h3 = None
             clips = await runner.generate_segments(project, ["seg_01"], task=task)
             self.assertEqual(clips[0]["status"], "succeeded")
             self.assertTrue(Path(clips[0]["native_audio_path"]).is_file())

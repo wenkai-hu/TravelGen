@@ -104,7 +104,7 @@ python main.py
 - Swagger：<http://127.0.0.1:8000/docs>
 - `TRAVELGEN_RELOAD=1` 开启开发模式热重载。
 - `TRAVELGEN_MOCK=1` 强制本地演示模式（回放 Phase 3 成果）。
-- 启动时自动建表，并把 `experiments/results/05_pipeline/` 中归属明确的旧 JSON 导入数据库；未完成的任务会标记为「中断」以便显式重试。
+- 启动时自动建表；未完成的任务会标记为「中断」以便显式重试。
 
 ## 主要接口（按领域分组）
 

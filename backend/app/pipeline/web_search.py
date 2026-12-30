@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 
 from . import model_client
+from ..core.config import ASSET_ROOT
 
 DEFAULT_TOP_K = 5
 TIMEOUT_S = 20
@@ -51,9 +52,67 @@ _AUTH_HINTS = ("quota", "limit", "exceed", "insufficient", "balance", "arrear",
                "forbidden", "unauthorized", "invalid", "authentication",
                "额度", "配额", "欠费", "余额", "超出")
 
+# 额度耗尽类业务错误码：命中后应「暂停」联网搜索，而不是继续按量付费。
+# 10406 免费额度已用尽 / 10410 无可用订阅套餐 / 10412 订阅套餐剩余额度不足。
+_QUOTA_EXHAUSTED_CODES = ("10406", "10410", "10412")
+
+# 暂停标记：放在 assets/ 下（travelgen 可写；nginx `~ /\.` 已拒点文件，不外泄）。
+_PAUSE_MARKER = os.path.join(ASSET_ROOT, ".doubao_search_paused.json")
+
+
+class _QuotaExhausted(RuntimeError):
+    """免费/套餐额度已用尽，应暂停联网搜索，避免进入按量付费。"""
+
 
 def web_disabled() -> bool:
     return os.environ.get("TRAVELGEN_DISABLE_WEB_SEARCH") == "1"
+
+
+def _same_month(ts: float) -> bool:
+    now = time.localtime()
+    t = time.localtime(ts)
+    return now.tm_year == t.tm_year and now.tm_mon == t.tm_mon
+
+
+def _pause_marker_read() -> dict | None:
+    try:
+        with open(_PAUSE_MARKER, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _pause_marker_write(reason: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(_PAUSE_MARKER), exist_ok=True)
+        with open(_PAUSE_MARKER, "w", encoding="utf-8") as f:
+            json.dump({"paused_at": time.time(), "reason": reason}, f)
+    except OSError:
+        pass
+
+
+def _pause_marker_clear() -> None:
+    try:
+        os.remove(_PAUSE_MARKER)
+    except OSError:
+        pass
+
+
+def search_paused() -> bool:
+    """是否因额度耗尽而暂停。跨自然月自动恢复（免费额度按月重置）。
+    手动恢复：删除 marker 文件，或设 TRAVELGEN_DOUBAO_SEARCH_RESUME=1。"""
+    if os.environ.get("TRAVELGEN_DOUBAO_SEARCH_RESUME") == "1":
+        _pause_marker_clear()
+        return False
+    marker = _pause_marker_read()
+    if not marker:
+        return False
+    paused_at = float(marker.get("paused_at") or 0)
+    if paused_at and not _same_month(paused_at):
+        _pause_marker_clear()  # 新月份：免费额度已重置
+        return False
+    return True
 
 
 # 进程内结果缓存：同一条查询在多个项目/多轮对话里反复出现很常见（如「西湖」）。
@@ -128,7 +187,10 @@ def _request(query: str, count: int, filter_: dict | None = None) -> dict:
     if error and isinstance(error, dict):
         code = str(error.get("Code") or error.get("CodeN") or "").strip()
         message = str(error.get("Message") or "").strip()
-        raise RuntimeError(_friendly_error(None, code, message))
+        friendly = _friendly_error(None, code, message)
+        if code in _QUOTA_EXHAUSTED_CODES:
+            raise _QuotaExhausted(friendly)
+        raise RuntimeError(friendly)
     result = payload.get("Result")
     if not isinstance(result, dict):
         raise RuntimeError("豆包搜索返回格式异常")
@@ -176,6 +238,10 @@ def search(query: str, top_k: int = DEFAULT_TOP_K) -> dict:
     if web_disabled():
         return {"query": query, "results": [], "provider": "", "available": False,
                 "error": "联网搜索已被配置关闭（TRAVELGEN_DISABLE_WEB_SEARCH=1）"}
+    if search_paused():
+        return {"query": query, "results": [], "provider": "doubao_search",
+                "available": False,
+                "error": "本月联网搜索免费额度已用尽，已自动暂停（下月自动恢复）"}
 
     top_k = max(1, min(50, int(top_k)))
     cache_key = f"web\u0000{top_k}\u0000{query}"
@@ -185,6 +251,11 @@ def search(query: str, top_k: int = DEFAULT_TOP_K) -> dict:
 
     try:
         result = _request(query, top_k, filter_={"NeedUrl": True})
+    except _QuotaExhausted as exc:
+        _pause_marker_write(str(exc))
+        return {"query": query, "results": [], "provider": "doubao_search",
+                "available": False,
+                "error": f"{exc}；已自动暂停联网搜索，避免按量付费（下月自动恢复）"}
     except Exception as exc:  # noqa: BLE001
         return {"query": query, "results": [], "provider": "doubao_search",
                 "available": False, "error": str(exc)}

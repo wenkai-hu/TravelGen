@@ -10,11 +10,14 @@
   - 图片按 SHA256 内容寻址落盘到 assets/library/images/；
   - 以 source=system、user_id=NULL 入库，全平台共享（所有用户 RAG 召回可见）；
   - 元数据已人工整理（tags/caption/scene_tags），不额外跑 VLM，直接 embed rag_documents 的文本建向量；
+  - 清单里的 attraction 同时写入 metadata.place_name（place_source=manifest）：前端图片卡片
+    用它当标题、检索用它做地点加权，缺了它标题会退化成「地点未识别」；
   - 幂等：重复运行刷新已有记录，不重复造图。
 
 用法（backend 目录下）：
-  python seed_library_images.py            # 导入并计算向量
-  python seed_library_images.py --dry-run  # 只校验不写库
+  python seed_library_images.py              # 导入并计算向量
+  python seed_library_images.py --no-embed   # 只刷新元数据/标签，不重算向量（补字段用）
+  python seed_library_images.py --dry-run    # 只校验不写库
 """
 from __future__ import annotations
 
@@ -55,7 +58,45 @@ def load_jsonl(path):
     return items
 
 
-def main(dry_run=False):
+def metadata_for(item):
+    """manifest 单条 → (attraction, place_name, city, caption, tags, metadata)。
+
+    单独抽出来便于测试：place_name 是前端图片卡片的标题来源，缺了它会退化成
+    「地点未识别」，而标签里却明明摆着省/市/景点。
+    """
+    attraction = str(item.get("attraction") or item.get("attraction_id") or "未命名").strip()
+    # 清单的景点名是人工整理的权威地点，直接写进 place_name（VLM 判断只作参考）。
+    place_name = attraction if attraction and attraction != "未命名" else ""
+    city = str(item.get("city") or "").strip()
+    caption = str(item.get("caption") or "").strip()
+    tags = _dedupe(list(item.get("tags") or [])
+                   + list(item.get("scene_tags") or [])
+                   + ([item["subspot"]] if item.get("subspot") else []))
+
+    metadata = {
+        "city": city,
+        "province": str(item.get("province") or ""),
+        "attraction_id": str(item.get("attraction_id") or ""),
+        "subspot": str(item.get("subspot") or ""),
+        "source_tier": str(item.get("source_tier") or ""),
+        "source_site": str(item.get("source_site") or ""),
+        "source_page": str(item.get("source_page") or ""),
+        "image_url": str(item.get("image_url") or ""),
+        "attribution": str(item.get("attribution") or ""),
+        "rights_status": str(item.get("rights_status") or ""),
+        "sha256": str(item.get("sha256") or ""),
+        "width": item.get("width"),
+        "height": item.get("height"),
+        "tag_basis": str(item.get("tag_basis") or ""),
+        "analysis_status": "completed",  # 元数据已人工整理，无需 VLM
+    }
+    if place_name:
+        metadata["place_name"] = place_name
+        metadata["place_source"] = "manifest"  # 人工整理的标准答案
+    return attraction, place_name, city, caption, tags, metadata
+
+
+def main(dry_run=False, embed=True):
     if not MANIFEST_PATH.is_file():
         print(f"缺少清单: {MANIFEST_PATH}")
         return 1
@@ -75,31 +116,8 @@ def main(dry_run=False):
             skipped += 1
             continue
 
-        attraction = str(item.get("attraction") or item.get("attraction_id") or "未命名").strip()
-        city = str(item.get("city") or "").strip()
+        attraction, place_name, city, caption, tags, metadata = metadata_for(item)
         cities.add(city)
-        caption = str(item.get("caption") or "").strip()
-        tags = _dedupe(list(item.get("tags") or [])
-                       + list(item.get("scene_tags") or [])
-                       + ([item["subspot"]] if item.get("subspot") else []))
-
-        metadata = {
-            "city": city,
-            "province": str(item.get("province") or ""),
-            "attraction_id": str(item.get("attraction_id") or ""),
-            "subspot": str(item.get("subspot") or ""),
-            "source_tier": str(item.get("source_tier") or ""),
-            "source_site": str(item.get("source_site") or ""),
-            "source_page": str(item.get("source_page") or ""),
-            "image_url": str(item.get("image_url") or ""),
-            "attribution": str(item.get("attribution") or ""),
-            "rights_status": str(item.get("rights_status") or ""),
-            "sha256": str(item.get("sha256") or ""),
-            "width": item.get("width"),
-            "height": item.get("height"),
-            "tag_basis": str(item.get("tag_basis") or ""),
-            "analysis_status": "completed",  # 元数据已人工整理，无需 VLM
-        }
 
         data = local.read_bytes()
         if dry_run:
@@ -113,11 +131,11 @@ def main(dry_run=False):
         doc = rag_docs.get(iid, {})
         index_text = doc.get("text") or image_index.index_text({
             "name": attraction, "description": caption, "tags": tags,
-            "metadata": {"place_name": attraction, "city": city},
+            "metadata": {"place_name": place_name, "city": city},
         })
         vector = None
         visual = None
-        if not dry_run:
+        if not dry_run and embed:
             try:
                 vector = embedding.embed_texts([index_text])[0]
                 embedded += 1
@@ -129,6 +147,7 @@ def main(dry_run=False):
                 print(f"  ⚠️ 画面向量失败: {type(exc).__name__}")
 
         if not dry_run:
+            # vector=None 时 add_system_image 保留旧向量，所以 --no-embed 只刷新元数据，不动索引
             record = storage.add_system_image(
                 source="system", name=attraction, storage_key=stored["storage_key"],
                 metadata=metadata, tags=tags, description=caption, vector=vector,
@@ -138,13 +157,16 @@ def main(dry_run=False):
         total += 1
 
     mode = "DRY-RUN（未写库）" if dry_run else "已写入数据库"
+    vector_text = f"{embedded} 张有向量索引" if embed else "跳过向量计算（--no-embed）"
     print(f"\n完成（{mode}）: {total} 张图入库，覆盖 {len(cities)} 个地市，"
-          f"跳过 {skipped} 张缺失文件，{embedded} 张有向量索引")
+          f"跳过 {skipped} 张缺失文件，{vector_text}")
     return 0
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="只校验不写库")
+    ap.add_argument("--no-embed", action="store_true",
+                    help="只刷新元数据/标签，不重算向量（已入库图补 place_name 等字段用）")
     args = ap.parse_args()
-    raise SystemExit(main(dry_run=args.dry_run))
+    raise SystemExit(main(dry_run=args.dry_run, embed=not args.no_embed))

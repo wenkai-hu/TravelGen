@@ -91,10 +91,23 @@ async def list_projects(user: str = Depends(get_current_user)):
     return {"projects": items}
 
 
+# 读接口只在「方案已确认之后」的下游状态上用镜头结果重算状态。
+# 用户在工作台主动回退到方案待确认（waiting_confirm）后，库里的旧镜头任务仍是上一次
+# 的结果：若无条件重算，GET 一读就把状态推回 video_ready，方案页立刻被重定向回分镜页，
+# 「返回上一阶段」看起来只转了一下。回退本身只改状态，下游内容留到重新确认方案时才作废。
+_RECOMPUTE_ON_READ_STATUSES = frozenset({
+    "plan_confirmed", "storyboarding", "quick_storyboarding",
+    "waiting_storyboard_confirm", "waiting_quick_storyboard",
+    "generating", "video_ready", "composing", "completed", "failed",
+})
+
+
 @router.get("/projects/{pid}")
 async def get_project(pid: str, user: str = Depends(get_current_user)):
     project = workflow._owned_project(pid, user)
-    P.recompute_project_status(project)   # 视频任务终止/进行状态 → 项目状态
+    # 视频任务终止/进行状态 → 项目状态；回退到上游的状态保持不动（见上面的常量说明）
+    if project.status in _RECOMPUTE_ON_READ_STATUSES:
+        P.recompute_project_status(project)
     return project.to_dict()
 
 

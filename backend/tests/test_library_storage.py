@@ -1,7 +1,6 @@
 """Run: .venv/Scripts/python -m unittest tests.test_library_storage -v"""
 import asyncio
 import hashlib
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -208,18 +207,6 @@ class LibraryTests(unittest.TestCase):
         project.copywriting = {"paragraphs": [{"text": "文案"}]}
         project.status = "waiting_confirm"
         self.assertEqual(workflow.project_resume_url(project), f"/plan/{project.project_id}")
-
-    def test_legacy_import_is_idempotent_and_skips_orphan(self):
-        folder = self.root / "legacy" / "projects"
-        folder.mkdir(parents=True)
-        payload = self.project.to_dict(include_private=True)
-        payload["project_id"] = "p_legacy"
-        (folder / "p_legacy.json").write_text(json.dumps(payload), encoding="utf-8")
-        payload["project_id"], payload["username"] = "p_orphan", "missing-user"
-        (folder / "p_orphan.json").write_text(json.dumps(payload), encoding="utf-8")
-        self.assertEqual(self.storage.import_legacy(folder.parent)["projects"], 1)
-        self.assertEqual(self.storage.import_legacy(folder.parent)["projects"], 0)
-        self.assertIsNone(self.storage.get_project("p_orphan"))
 
     def test_storage_path_traversal_rejected(self):
         self.assertIsNone(self.storage._key(url="/assets/../private.txt"))

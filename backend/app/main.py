@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .api import api_router
-from .core.config import ASSET_ROOT, RESULTS_DIR
+from .core.config import ASSET_ROOT
 from .db.repository import Library
 from .db.session import init_db
 from .domain import project as P
@@ -25,19 +25,18 @@ async def lifespan(app: FastAPI):
     await init_db()  # 启动建表（users 等），表已存在则跳过
 
     storage = Library()
-    counts = await asyncio.to_thread(storage.import_legacy, RESULTS_DIR)
     await asyncio.to_thread(storage.interrupt_unfinished)
     # 图片打标协程随进程结束而丢失，把卡住的 pending 标成 failed，让用户能点「重新分析」
     stale = await asyncio.to_thread(storage.reset_stale_image_analysis)
     P.configure_storage(storage)
-    print(f"项目数据库已就绪；导入 {counts['projects']} 个项目、{counts['tasks']} 个任务，跳过 {counts['skipped']} 个无效文件")
+    print("项目数据库已就绪")
     if stale:
         print(f"图片打标：{stale} 张中断的任务已标记为失败，可在素材库中重新分析")
     yield
     storage.engine.dispose()
 
 
-# CORS 白名单：生产环境通过 TRAVELGEN_CORS_ORIGINS（逗号分隔）覆盖；默认只放行本站与本地开发。
+# CORS 白名单：生产环境通过 TRAVELGEN_CORS_ORIGINS（比如定义在服务器的环境变量中）
 _default_origins = "https://www.travelgen.cn,http://localhost:5173,http://127.0.0.1:5173"
 _cors_origins = [o.strip() for o in os.environ.get("TRAVELGEN_CORS_ORIGINS", _default_origins).split(",") if o.strip()]
 

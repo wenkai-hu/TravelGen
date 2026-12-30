@@ -28,7 +28,8 @@ def _curl_config_header(value):
 def _curl_json(req, timeout, curl_path):
     with tempfile.TemporaryDirectory(prefix="travelgen-ark-") as folder:
         response_path = os.path.join(folder, "response.json")
-        args = [curl_path, "--silent", "--show-error", "--max-time", str(timeout),
+        args = [curl_path, "--silent", "--show-error", "--ssl-no-revoke",
+                "--max-time", str(timeout),
                 "--config", "-", "--output", response_path,
                 "--write-out", "%{http_code}", "--request", req.get_method()]
         if req.data is not None:
@@ -81,7 +82,8 @@ def download_file(url, dest_path, timeout=120):
             if "\r" in url or "\n" in url:
                 raise ValueError("download URL contains a newline")
             config = f'url = "{_curl_config_header(url)}"\nheader = "User-Agent: Mozilla/5.0"\n'
-            args = [curl_path, "--silent", "--show-error", "--location", "--max-redirs", "5",
+            args = [curl_path, "--silent", "--show-error", "--ssl-no-revoke",
+                    "--location", "--max-redirs", "5",
                     "--max-time", str(timeout), "--config", "-", "--output", temp_path,
                     "--write-out", "%{http_code}"]
             try:

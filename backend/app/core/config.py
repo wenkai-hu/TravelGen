@@ -15,7 +15,6 @@ REPO = Path(__file__).resolve().parents[3]
 
 ASSET_ROOT = REPO / "assets"
 CONFIG_PATH = REPO / "experiments" / "config.json"
-RESULTS_DIR = REPO / "experiments" / "results" / "05_pipeline"
 
 
 def db_async_url() -> str:

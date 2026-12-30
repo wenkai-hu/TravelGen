@@ -95,7 +95,7 @@ def load_agent_config():
 
 
 def load_seedance_config():
-    """返回火山方舟 Seedance provider（视频生成）；不可用返回 None。
+    """返回火山方舟 Seedance 2.0 provider（视频生成）；不可用返回 None。
 
     TRAVELGEN_DISABLE_VIDEO=1 强制走模拟视频生成（占位视频），用于本地联调与测试，
     避免调用真实 Seedance 产生费用。
@@ -103,6 +103,48 @@ def load_seedance_config():
     if os.environ.get("TRAVELGEN_DISABLE_VIDEO") == "1":
         return None
     return load_provider("seedance")
+
+
+def load_seedance_25_config():
+    """返回 Seedance 2.5 provider（视频生成）；不可用返回 None。
+
+    2.5 走的是**方舟 Agent Plan 订阅**，Key 与 Base URL 都和通用 API 不同：
+      - Base URL: https://ark.cn-beijing.volces.com/api/plan/v3
+      - Key:      订阅后在 Agent Plan「密钥管理」里复制的那把（api_key_env 注入）
+    拿通用 /api/v3 的 Key 去访问这里是 401（反之亦然），两套 Key 不能混用。
+    """
+    if os.environ.get("TRAVELGEN_DISABLE_VIDEO") == "1":
+        return None
+    return load_provider("seedance_25")
+
+
+def load_h3_config():
+    """返回自建 MiniMax H3 provider（视频生成，经 frp 回环到校内 5090）；不可用返回 None。
+
+    TRAVELGEN_DISABLE_VIDEO=1 强制走模拟视频生成，与 Seedance 同一开关。
+    """
+    if os.environ.get("TRAVELGEN_DISABLE_VIDEO") == "1":
+        return None
+    return load_provider("h3")
+
+
+def load_video_config(video_model: str | None):
+    """按前端的视频模型档位返回 provider：seedance-2.5 / seedance-2.0 / h3。
+
+    档位含义（与 constants.VIDEO_MODELS 对应）：
+      seedance-2.5 → 方舟 Agent Plan 的 doubao-seedance-2-5（支持 1080p）
+      seedance-2.0 → 通用 API 的 doubao-seedance-2-0-fast（最高 720p）
+      h3           → 自建 MiniMax H3
+
+    2.5 未配置（没注入 Agent Plan Key）时自动退回 2.0，保证生成不中断。
+    """
+    model = (video_model or "").strip()
+    if model == "h3":
+        return load_h3_config()
+    if model == "seedance-2.0":
+        return load_seedance_config()
+    # seedance-2.5 或未知/缺省：优先 2.5，没配好就退回 2.0
+    return load_seedance_25_config() or load_seedance_config()
 
 
 def load_vlm_config():

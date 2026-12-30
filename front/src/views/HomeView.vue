@@ -46,6 +46,7 @@ import {
   STYLE_PRESETS,
   VIDEO_MODELS,
   VOICE_LANGUAGES,
+  videoModelLabel,
 } from "../constants";
 
 const message = useMessage();
@@ -62,7 +63,7 @@ const form = reactive({
   duration_s: DURATION_RANGE.default,
   aspect_ratio: "9:16",
   resolution: "1080p",
-  video_model: "seedance-2.5",
+  video_model: "seedance-2.0",
   description: "",
   mode: "story",
   language: DEFAULT_LANGUAGE,
@@ -698,7 +699,7 @@ async function onSubmit() {
                   :class="{ on: form.video_model === m }"
                   @click="pickVideoModel(m)"
                 >
-                  {{ m }}
+                  {{ videoModelLabel(m) }}
                 </button>
               </div>
             </template>

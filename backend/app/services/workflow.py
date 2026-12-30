@@ -580,17 +580,22 @@ async def _vlm_screen(project: P.Project, provider, candidates: list[dict],
                 asset = await asyncio.to_thread(
                     visual_rag.cache_candidate, project.project_id, candidate,
                     project.request.get("city", ""), project.request.get("location", ""))
+            except Exception:
+                return None  # 下载失败：这张图根本用不了，剔除
+
+            # 先记下本地缓存地址，再判质量：即使 VLM 判 reject，放宽兜底仍能拿它救急。
+            # （千帆原图有防盗链，前端必须用 /assets/... 的本地缓存地址才加载得出来）
+            if asset.get("cached_url"):
+                candidate["cached_url"] = asset["cached_url"]
+
+            try:
                 obs = await asyncio.to_thread(vlm_client.analyze_image, provider, asset["local_path"])
                 quality = (obs.get("analysis") or {}).get("quality") or {}
                 if quality.get("verdict") == "reject":
                     return None
-                # 图片已经下载到本地缓存；记下静态 URL，前端优先用它
-                # （千帆原图有防盗链，直接引用常常加载不出来）
-                if asset.get("cached_url"):
-                    candidate["cached_url"] = asset["cached_url"]
-                return candidate
             except Exception:
-                return None  # 下载/分析失败也剔除，避免坏图进候选
+                return None  # VLM 不可用：无法判定质量，按原规则剔除
+            return candidate
 
     results = await asyncio.gather(*(screen_one(c) for c in candidates))
     return [c for c, kept in zip(candidates, results) if kept]
@@ -603,6 +608,89 @@ SHOT_CONCURRENCY = 3
 VLM_CONCURRENCY = 8
 # 单个镜头期望筛出的候选数，不足则换一批 query 补搜。
 PER_SHOT_TARGET = 6
+
+
+async def _keep_downloadable(project: P.Project, candidates: list[dict],
+                             limit: int = 1) -> list[dict]:
+    """兜底：VLM 一张都没放行时，至少留下能下载/能显示的图。
+
+    选图卡的「上传我的图」是为了让用户换图，不该成为「这里什么都没有」的唯一出路。
+    只在前面的开方搜索都拿不到合格图时调用，因此降到「能显示即可」的标准。
+    """
+    kept: list[dict] = []
+    city = project.request.get("city", "")
+    location = project.request.get("location", "")
+    for candidate in candidates:
+        if len(kept) >= limit:
+            break
+        if not candidate.get("cached_url"):
+            try:
+                asset = await asyncio.to_thread(
+                    visual_rag.cache_candidate, project.project_id, candidate, city, location)
+            except Exception:
+                continue  # 下载不下来的图前端也显示不了，跳过
+            if asset.get("cached_url"):
+                candidate["cached_url"] = asset["cached_url"]
+        kept.append(candidate)
+    return kept
+
+
+async def _relaxed_fallback(project: P.Project, city: str, location: str, shot: dict,
+                            image_provider: dict, vlm_provider, vlm_slot) -> list[dict]:
+    """首轮 + 补搜都是 0 张时的兜底：用模型把搜索词放宽，保证至少返回 1 张。
+
+    顺序（前一级拿不到才走下一级）：
+      1) LLM 把镜头需求改写得更宽泛（去掉特写/时间/过细动作），按原门槛 VLM 筛选；
+      2) 放宽后仍被 VLM 全拒 → 降到「能下载显示」标准，至少留 1 张；
+      3) 千帆对放宽词仍一条搜不到 → 退回地点级搜索，再重复 1)、2)。
+
+    为什么要放宽：镜头主体经常写得极细（如「市场商铺里封箱胶带与计算器按键的双手」），
+    按原词搜实景图基本不可能命中，放宽成「市场商铺 双手 交易」才搜得到。
+    """
+
+    async def _search_and_screen(queries: list[str]) -> list[dict]:
+        if not queries:
+            return []
+        relaxed_shot = dict(shot)
+        relaxed_shot["search_queries"] = queries
+        try:
+            raw = await asyncio.to_thread(
+                reference_search.search_shot_images, image_provider, city, location,
+                relaxed_shot, PER_SHOT_TARGET)
+        except Exception:
+            return []
+        if not raw:
+            return []
+        if not vlm_provider:
+            return raw
+        kept = await _vlm_screen(project, vlm_provider, raw, vlm_slot)
+        if kept:
+            return kept
+        return await _keep_downloadable(project, raw, limit=1)
+
+    relaxed_queries = await asyncio.to_thread(
+        reference_search.generate_fallback_queries, city, location, shot)
+    kept = await _search_and_screen(relaxed_queries)
+    if kept:
+        log.info("镜头 %s 首轮无图，放宽搜索词后拿到 %d 张：%s",
+                 shot.get("shot_index"), len(kept), relaxed_queries)
+        return kept
+
+    # 最后一级：地点级搜索（只要这个景点在大盘上有任何实景图就能出一张）
+    try:
+        raw = await asyncio.to_thread(
+            reference_search.search_images, image_provider, city, location,
+            project.request.get("theme", ""))
+    except Exception:
+        return []
+    if not raw:
+        return []
+    if not vlm_provider:
+        return raw[:PER_SHOT_TARGET]
+    kept = await _vlm_screen(project, vlm_provider, raw[:PER_SHOT_TARGET], vlm_slot)
+    if kept:
+        return kept
+    return await _keep_downloadable(project, raw, limit=1)
 
 
 async def _run_reference_search(project: P.Project, note: dict | None = None,
@@ -676,6 +764,11 @@ async def _run_reference_search(project: P.Project, note: dict | None = None,
                     PER_SHOT_TARGET - len(passed))
                 passed += (await _vlm_screen(project, vlm_provider, extra, vlm_slot)
                            if vlm_provider else extra)
+            # 仍然一张都没有：放宽搜索词再搜一轮，保证这个镜头至少出 1 张。
+            # 用户明确要求不能出现「这个镜头没有检索到图片」的空卡。
+            if not passed:
+                passed = await _relaxed_fallback(
+                    project, city, location, shot, image_provider, vlm_provider, vlm_slot)
             async with counter:
                 done += 1
                 found += len(passed)
@@ -977,6 +1070,32 @@ async def _run_copywriting(project: P.Project):
         project.dump()
 
 
+_VIDEO_MODEL_LABELS = {
+    "seedance-2.5": "Seedance 2.5",
+    "seedance-2.0": "Seedance 2.0-fast",
+    "h3": "MiniMax H3",
+}
+
+
+def _align_video_resolution(video_model: str, resolution: str) -> tuple[str, str]:
+    """把请求分辨率收敛到该视频模型实际能做到的档位。
+
+    界面统一提供 720p / 1080p 两档；2.5 两档都行，2.0-fast 与自建 MiniMax H3
+    最高只到 720p。这里不拦建项目，直接收敛到上限并给出提示文案，避免用户
+    「选了某个模型就选不到 1080p」的困惑，也不会出现建了项目才逐镜头 400。
+
+    返回 (实际分辨率, 提示文案)；无需调整时文案为空串。
+    """
+    from ..pipeline import ark_client, model_client
+
+    provider = model_client.load_video_config(video_model)
+    if resolution in ark_client.supported_resolutions(provider):
+        return resolution, ""
+    effective, _ = ark_client.clamp_resolution(provider, resolution)
+    label = _VIDEO_MODEL_LABELS.get(video_model, video_model)
+    return effective, f"（{label} 最高支持 {effective}，已自动调整）"
+
+
 async def _start_project(req, user: str, project=None):
     """创建项目或把草稿启动为项目，并异步开始搜图。"""
     errs = []
@@ -984,31 +1103,30 @@ async def _start_project(req, user: str, project=None):
         errs.append(f"scene_type 需为 {SCENE_TYPES} 或英文别名 {list(SCENE_TYPE_ALIASES)}")
     if req.aspect_ratio not in ASPECT_RATIOS:
         errs.append(f"aspect_ratio 需为 {ASPECT_RATIOS}")
-    # 分辨率要按「当前实际使用的视频模型」支持范围校验：fast 版最高只有 720p，
-    # 让用户在这里就看到明确原因，而不是等到生成时每个镜头都 400 失败。
-    from ..pipeline import ark_client, model_client
-    supported = ark_client.supported_resolutions(model_client.load_seedance_config())
-    if req.resolution not in supported:
-        errs.append(f"当前视频模型只支持分辨率 {supported}，不支持 {req.resolution}"
-                    "（如需 1080p 请在 experiments/config.json 把 seedance 换成标准版模型）")
     if req.video_model not in VIDEO_MODELS:
         errs.append(f"video_model 需为 {VIDEO_MODELS}")
     if errs:
         _err(400, "invalid_param", "；".join(errs))
 
+    # 分辨率按所选视频模型收敛（2.0-fast / H3 最高 720p），不拦截建项目
+    aligned_resolution, resolution_note = _align_video_resolution(
+        req.video_model, req.resolution)
+
     request = req.model_dump()
+    request["resolution"] = aligned_resolution
     request["scene_type"] = SCENE_TYPE_ALIASES.get(req.scene_type, req.scene_type)  # 落库中文枚举
     pid = project.project_id if project else _new_id("p")
     project = project or P.Project(pid, request, username=user)
     project.request = request
     project.draft.pop("input", None)
     P.PROJECTS[pid] = project
-    project.status, project.progress, project.message = "planning_brief", 2, "正在生成创作方案与镜头需求"
+    project.status, project.progress = "planning_brief", 2
+    project.message = f"正在生成创作方案与镜头需求{resolution_note}"
     project.dump()
     # 走单飞入口：后面 /agent/plan 只会等这一份，不会另起一份覆盖它
     start_plan_brief(project)
     return {"project_id": pid, "status": "planning_brief", "progress": 2,
-            "message": "正在生成创作方案与镜头需求"}
+            "message": project.message}
 
 
 def retry_job(project: P.Project):
@@ -1066,9 +1184,13 @@ async def _run_bgm_recommendations(project: P.Project, plan_version: int,
 def project_resume_url(project):
     if project.status == "draft":
         return f"/?draft={project.project_id}"
+    # 主动回退到文案这一步时，旧分镜还在库里（重新确认方案时才作废），
+    # 但续做入口必须是方案页，不能被 storyboard.scenes 抢先判成「去分镜页」。
+    if project.status == "waiting_confirm":
+        return f"/plan/{project.project_id}"
     if project.storyboard.get("scenes") or project.status in ("plan_confirmed", "storyboarding"):
         return f"/plan/{project.project_id}/storyboard"
-    if project.copywriting or project.status in ("copywriting", "waiting_confirm") or project.interrupted_stage == "planning":
+    if project.copywriting or project.status in ("copywriting",) or project.interrupted_stage == "planning":
         return f"/plan/{project.project_id}"
     if project.status in ("planning_brief", "waiting_brief_confirm") or (
         (project.planning or {}).get("shot_wishlist") and not project.reference_candidates

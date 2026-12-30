@@ -24,7 +24,7 @@ class GenerateRequest(BaseModel):
     duration_s: int = Field(60, ge=15, le=120)
     aspect_ratio: str = "9:16"
     resolution: str = "1080p"
-    video_model: str = "seedance-2.5"
+    video_model: str = "seedance-2.0"
     description: str = ""
     assets: list[Asset] = []
     mode: str = "story"  # "story": 视频 + AI 配音，"quick": 仅视频（无旁白文案与配音）

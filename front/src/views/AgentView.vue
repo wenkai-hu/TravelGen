@@ -101,6 +101,7 @@ import {
   VIDEO_MODELS,
   VOICE_LANGUAGES,
   resolutionsForModel,
+  videoModelLabel,
 } from "../constants";
 
 const props = defineProps({
@@ -205,7 +206,7 @@ const SELECT_OPTIONS = {
   scene_type: SCENE_TYPES.map((s) => s.value),
   aspect_ratio: ASPECT_RATIOS,
   resolution: RESOLUTIONS,
-  video_model: VIDEO_MODELS.map((m) => ({ label: `Seedance ${m.replace("seedance-", "")}`, value: m })),
+  video_model: VIDEO_MODELS.map((m) => ({ label: videoModelLabel(m), value: m })),
   mode: [
     { label: "视频 + AI 配音", value: "story" },
     { label: "仅视频", value: "quick" },
@@ -220,7 +221,7 @@ const CREATABLE_FIELDS = new Set(["language", "audience", "style"]);
 const selectOptions = (key, fields) => {
   if (key === "resolution") {
     // 编辑态优先用草稿里刚选的模型，避免「先选 2.0 再选 1080p」这种无效组合
-    const model = fields?.video_model || "seedance-2.5";
+    const model = fields?.video_model || "seedance-2.0";
     return resolutionsForModel(model).map((v) => ({ label: v, value: v }));
   }
   return (SELECT_OPTIONS[key] || []).map((item) =>
@@ -245,7 +246,7 @@ const isMissing = (key, fields) =>
 function displayValue(key, value) {
   if (value === undefined || value === null || value === "") return "—";
   if (key === "mode") return value === "quick" ? "仅视频" : "视频 + AI 配音";
-  if (key === "video_model") return String(value).replace("seedance-", "Seedance ");
+  if (key === "video_model") return videoModelLabel(String(value));
   if (key === "resolution") return String(value);
   return String(value);
 }
@@ -1281,7 +1282,7 @@ async function confirmAndCreate(m) {
       duration_s: Number(f.duration_s) || DURATION_RANGE.default,
       aspect_ratio: f.aspect_ratio || "9:16",
       resolution: f.resolution || "1080p",
-      video_model: f.video_model || "seedance-2.5",
+      video_model: f.video_model || "seedance-2.0",
       description: f.description || "",
       mode: f.mode || "story",
       language: f.language || DEFAULT_LANGUAGE,

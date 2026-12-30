@@ -386,6 +386,13 @@ watch(selectedVariant, () => {
 
 function syncProject(next) {
   project.value = next;
+  // 项目已被回退到「文案待确认」（本页按了返回上一阶段，或另一个标签页回退）：
+  // 本页已经没有可编辑的内容，直接送到方案页，别停在一个状态名上。
+  if (next.status === "waiting_confirm") {
+    stopPolling();
+    router.replace(`/plan/${pid.value}`);
+    return;
+  }
   if (!draftRestored) {
     const saved = storyboardDraft.restore(next.draft?.storyboard);
     if (saved) {
@@ -528,7 +535,8 @@ async function backToPlan() {
   if (backBusy.value) return;
   backBusy.value = true;
   try {
-    await reopenPlan(pid.value);
+    // 工作台允许从失败态回退（分镜没生成出来也能回方案页改文案）；agent 侧不传该参数
+    await reopenPlan(pid.value, { allowFailed: true });
     stopPolling();
     router.push(`/plan/${pid.value}`);
   } catch (error) {
@@ -1522,7 +1530,7 @@ async function replanShots() {
         <h2>流程执行失败</h2>
         <p>{{ project?.message }}</p>
         <div class="button-row">
-          <NButton @click="router.push(`/plan/${pid}`)">返回修改文案</NButton
+          <NButton :loading="backBusy" @click="backToPlan">返回修改文案</NButton
           ><NButton
             type="primary"
             :loading="actionBusy"

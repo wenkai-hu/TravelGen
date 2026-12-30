@@ -104,9 +104,14 @@ export function confirmPlan(pid, copywriting) {
   })
 }
 
-// 从分镜/音色阶段退回方案确认（只回退状态，重新确认方案后才会重做镜头）
-export function reopenPlan(pid) {
-  return request(`/api/projects/${pid}/plan/reopen`, { method: 'POST' })
+// 从分镜/音色阶段退回方案确认（只回退状态，重新确认方案后才会重做镜头）。
+// allowFailed 只给工作台「流程执行失败」页用；agent 的「返回修改文案」不传该参数，
+// 状态守卫与以前完全一致。
+export function reopenPlan(pid, { allowFailed = false } = {}) {
+  return request(`/api/projects/${pid}/plan/reopen`, {
+    method: 'POST',
+    ...(allowFailed ? { body: JSON.stringify({ allow_failed: true }) } : {}),
+  })
 }
 
 // 接口3：生成分镜（POST /api/projects/{pid}/storyboard，202），plan_id 防并发覆盖

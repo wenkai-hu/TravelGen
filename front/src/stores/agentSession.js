@@ -49,7 +49,7 @@ export const voiceUploadBusy = ref(false);
 const DEFAULT_CUSTOM_VOICE = "温暖、自然、像真实旅行讲述者，普通话清晰但不过度播音";
 const MAX_VOICE_BYTES = 25 * 1024 * 1024;
 // 只影响发送条上显示的名字，但属于「会话表单状态」，一起持久化才不会切页后跳回默认。
-export const pickedModel = ref("seedance-2.5");
+export const pickedModel = ref("seedance-2.0");
 
 export const started = computed(() =>
   messages.value.some((m) => m.role === "user"),
@@ -1219,7 +1219,7 @@ export function loadSessionSnapshot(session) {
     : [];
   draft.value = data.draft && typeof data.draft === "object" ? { ...data.draft } : {};
   inputText.value = "";
-  pickedModel.value = data.picked_model || "seedance-2.5";
+  pickedModel.value = data.picked_model || "seedance-2.0";
   projectId.value = session.project_id || "";
   // step >= 2 是项目模式：输入框不可用，推进靠上方卡片（和当场对话时一致）
   step.value = Number(data.step) || 1;

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""核心层：配置、常量、安全。"""
-from .config import ASSET_ROOT, CONFIG_PATH, REPO, RESULTS_DIR, db_async_url, dev_flags
+"""集中导入内容 不必一个一个文件导入函数 eg:from app.core import RateLimiter, hash_password"""
+from .config import ASSET_ROOT, CONFIG_PATH, REPO, db_async_url, dev_flags
 from .constants import (
     ASPECT_RATIOS,
     MAX_SELECTED_REFERENCES,
@@ -16,7 +16,6 @@ __all__ = [
     "ASSET_ROOT",
     "CONFIG_PATH",
     "REPO",
-    "RESULTS_DIR",
     "db_async_url",
     "dev_flags",
     "ASPECT_RATIOS",

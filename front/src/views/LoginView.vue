@@ -145,15 +145,18 @@ async function onSubmit() {
             @keyup.enter="onSubmit"
           />
         </div>
-        <div v-if="mode === 'register'" class="field">
+        <!-- 邀请码输入框：只在后端要求邀请码时才渲染。
+             2026-12-05 取消邀请码（TRAVELGEN_REQUIRE_INVITE=0）后默认不显示；
+             后端开关切回 1 时这里会自动恢复，前端不需要再改、也不需要重新构建。 -->
+        <div v-if="mode === 'register' && requireInvite" class="field">
           <div class="field-top">
             <label>邀请码</label>
-            <span class="rule">{{ requireInvite ? "注册需要邀请码" : "本地调试可留空" }}</span>
+            <span class="rule">注册需要邀请码</span>
           </div>
           <NInput
             v-model:value="inviteCode"
             size="large"
-            :placeholder="requireInvite ? '请输入邀请码' : '可留空'"
+            placeholder="请输入邀请码"
             @keyup.enter="onSubmit"
           />
         </div>

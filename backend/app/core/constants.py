@@ -5,9 +5,12 @@ from __future__ import annotations
 SCENE_TYPES = ["城市形象宣传", "景区推荐", "节庆活动推广", "非遗文化传播", "打卡视频", "其他"]
 ASPECT_RATIOS = ["9:16", "16:9", "1:1"]
 RESOLUTIONS = ["720p", "1080p"]
-# 2.0 仅供界面展示；视频生成统一使用 experiments/config.json 里 seedance provider 的
-# 模型（doubao-seedance-2-5-260628），pipeline 不会按 video_model 切换模型。
-VIDEO_MODELS = ["seedance-2.5", "seedance-2.0"]
+# 视频模型三档，对应 experiments/config.json 的三个 provider：
+#   seedance-2.5 → seedance_25（方舟 Agent Plan，doubao-seedance-2-5，支持 1080p）
+#   seedance-2.0 → seedance   （通用 API，doubao-seedance-2-0-fast，最高 720p）
+#   h3           → h3         （自建 MiniMax H3，最高 720p）
+# 切换逻辑见 pipeline.PipelineRunner._video_provider / model_client.load_video_config。
+VIDEO_MODELS = ["seedance-2.5", "seedance-2.0", "h3"]
 
 # 一次生成最多确认几张参考图。一图一镜，所以这也是镜头数的上限。
 # 前端 MAX_SELECTED、ConfirmReferencesRequest 上限、上传端点额度校验都从这里取。

@@ -24,6 +24,7 @@ from .prompts import (
     STYLE_MAPPING,
     PLANNER_PROMPT,
     COPYWRITING_PROMPT,
+    COPYWRITING_SECTION_PROMPT,
     STORYBOARD_PROMPT,
     RETRY_NOTE,
     ORDER_RULE_BY_USER,
@@ -145,11 +146,31 @@ class PipelineRunner:
 
     def __init__(self):
         self.kimi = model_client.load_config()
+        # 视频三档：2.5（Agent Plan）/ 2.0-fast（通用 API）/ h3（自建 MiniMax）
+        self.seedance_25 = model_client.load_seedance_25_config()
         self.seedance = model_client.load_seedance_config()
+        self.h3 = model_client.load_h3_config()
 
     @property
     def mock_all(self):
-        return os.environ.get("TRAVELGEN_MOCK") == "1" or (self.kimi is None and self.seedance is None)
+        return os.environ.get("TRAVELGEN_MOCK") == "1" or (
+            self.kimi is None and self.seedance_25 is None
+            and self.seedance is None and self.h3 is None)
+
+    def _video_provider(self, source):
+        """按请求的 video_model 档位选视频 provider。
+
+        seedance-2.5 → 方舟 Agent Plan 的 Seedance 2.5；没配好 Key 时退回 2.0-fast，
+        保证「选了 2.5 但没注入订阅 Key」的环境仍能出片，而不是整批失败。
+        seedance-2.0 → 通用 API 的 2.0-fast；h3 → 自建 MiniMax H3。
+        """
+        request = getattr(source, "request", None) or {}
+        model = str(request.get("video_model") or "").strip()
+        if model == "h3":
+            return self.h3
+        if model == "seedance-2.0":
+            return self.seedance
+        return self.seedance_25 or self.seedance
 
     async def run(self, task):
         try:
@@ -336,7 +357,8 @@ class PipelineRunner:
         if len(segments) != len(segment_ids):
             missing = sorted(set(segment_ids) - set(by_id))
             raise ValueError(f"Segment 不存在: {missing}")
-        if self.seedance is None:
+        provider = self._video_provider(project)
+        if provider is None:
             return await self._segments_simulated(project, segments, task, on_progress)
         return await self._run_segment_jobs(
             project, segments, task, on_progress=on_progress,
@@ -392,11 +414,12 @@ class PipelineRunner:
     async def _run_segment_jobs(self, project, segments, task, on_progress=None,
                                 ratio="adaptive", resolution=None):
         from . import ark_client
-        resolution = resolution or self.seedance.get("resolution", "720p")
+        provider = self._video_provider(project)
+        resolution = resolution or provider.get("resolution", "720p")
         # 按模型能力收敛（fast 版最高 720p）：不收敛的话每个镜头都会 400 失败。
-        resolution, downgraded = ark_client.clamp_resolution(self.seedance, resolution)
+        resolution, downgraded = ark_client.clamp_resolution(provider, resolution)
         if downgraded:
-            project.message = (f"{self.seedance.get('model', '')} 最高支持 {resolution}，"
+            project.message = (f"{provider.get('model', '')} 最高支持 {resolution}，"
                                "已按该分辨率生成")
             project.dump()
         if any(segment.get("continuation_index", 1) > 1 for segment in segments):
@@ -427,7 +450,7 @@ class PipelineRunner:
         async def _submit(job):
             _segment, prompt, images, audio, duration = job
             return await asyncio.to_thread(
-                ark_client.submit_safe, self.seedance, prompt, duration, resolution, ratio,
+                ark_client.submit_safe, provider, prompt, duration, resolution, ratio,
                 images=images or None, audio=audio, generate_audio=not is_quick_mode,
             )
 
@@ -467,7 +490,7 @@ class PipelineRunner:
             await asyncio.sleep(5)
             polls += 1
             results = await asyncio.gather(*(
-                asyncio.to_thread(ark_client.get_task_safe, self.seedance, clip["task_id"])
+                asyncio.to_thread(ark_client.get_task_safe, provider, clip["task_id"])
                 for clip in running
             ))
             for clip, (status, url, err) in zip(running, results):
@@ -494,7 +517,7 @@ class PipelineRunner:
                 else:
                     clip["status"] = status
             results = await _submit_sequentially(retry, lambda c: asyncio.to_thread(
-                ark_client.submit_safe, self.seedance, c["prompt"], c["duration_s"],
+                ark_client.submit_safe, provider, c["prompt"], c["duration_s"],
                 resolution, ratio,
                 images=prepared[c["segment_id"]][1] or None,
                 audio=prepared[c["segment_id"]][2], generate_audio=not is_quick_mode,
@@ -518,6 +541,7 @@ class PipelineRunner:
         """超长 Shot 的后续片段必须在前片完成后，以前片视频作为续写输入。"""
         from . import ark_client
         from ..domain import project as P
+        provider = self._video_provider(project)
 
         # quick mode 下不需要 voice
         is_quick_mode = project.request.get("mode") == "quick"
@@ -558,7 +582,7 @@ class PipelineRunner:
             clips.append(clip)
             for attempt in range(2):
                 tid, err = await asyncio.to_thread(
-                    ark_client.submit_safe, self.seedance, prompt, duration, resolution,
+                    ark_client.submit_safe, provider, prompt, duration, resolution,
                     "adaptive" if previous else ratio,
                     images=images or None, audio=voice_audio, generate_audio=not is_quick_mode,
                     video=(previous_clip.get("source_video_url") or previous_clip.get("video_url"))
@@ -575,7 +599,7 @@ class PipelineRunner:
                 clip["task_id"], clip["status"], clip["error"] = tid, "queued", None
                 for _ in range(240):
                     await asyncio.sleep(5)
-                    status, url, error = await asyncio.to_thread(ark_client.get_task_safe, self.seedance, tid)
+                    status, url, error = await asyncio.to_thread(ark_client.get_task_safe, provider, tid)
                     if status == "succeeded":
                         clip["video_url"] = url
                         clip.update(await self._download_segment(project, task, clip, url))
@@ -717,16 +741,23 @@ class PipelineRunner:
         )
         messages = [{"role": "system", "content": WRITER_SYSTEM},
                     {"role": "user", "content": prompt}]
-        last_errors, last_cw = ["模型无响应"], None
-        for _ in range(2):
+        last_errors, last_cw, last_coverage = ["模型无响应"], None, []
+        outline = task.planning.get("outline") or []
+        # 3 次机会：第 2/3 次会把「段数不对/时长对不上」的具体错误回灌给模型，
+        # 比只重试 2 次更容易把它从「只写第一段」的偷懒状态拉回来。
+        for _ in range(3):
             text = await self._ask(messages)
             if not text:
                 continue
             cw = _parse_cw(text, task.request.get("duration_s"))
+            cw = align_copywriting_to_outline(cw, outline)
             if not cw["paragraphs"]:
-                last_errors = ["Copywriting 输出格式无法解析"]
+                last_errors, last_coverage = ["Copywriting 输出格式无法解析"], []
             else:
-                last_errors = (narration_length_errors(cw["paragraphs"], language)
+                last_coverage = copywriting_coverage_errors(
+                    cw["paragraphs"], outline, task.request.get("duration_s"))
+                last_errors = (last_coverage
+                               + narration_length_errors(cw["paragraphs"], language)
                                + narration_style_errors(cw["paragraphs"]))
                 if not last_errors:
                     return cw, parse_script(cw)
@@ -735,11 +766,93 @@ class PipelineRunner:
                                    {"role": "user", "content": RETRY_NOTE.format(errors="；".join(last_errors[:4]))}]
         if last_cw is None:
             raise RuntimeError(f"Copywriting 调用失败: {'；'.join(last_errors[:2])}")
+        if last_coverage:
+            # 模型偶尔只写第一段（或漏掉中间几段）。整段重生成会再次随机写残，
+            # 这里按缺失的大纲段落逐段补写，补完再校验；补不齐才报错——
+            # 宁可报错也不能放行「旁白 4 秒、视频 30 秒」的错片。
+            repaired = await self._fill_missing_paragraphs(
+                task, last_cw, language=language,
+                knowledge=knowledge, style_desc=style_desc)
+            if repaired is not None:
+                last_cw = repaired
+                last_coverage = copywriting_coverage_errors(
+                    last_cw["paragraphs"], outline, task.request.get("duration_s"))
+                last_errors = (narration_length_errors(last_cw["paragraphs"], language)
+                               + narration_style_errors(last_cw["paragraphs"]))
+            if last_coverage:
+                raise RuntimeError(
+                    "文案分段与内容大纲对不上（" + "；".join(last_coverage[:2]) +
+                    "），已停止生成以免旁白时长与视频不一致，请重试")
         # 重试后仍超字：按「字/秒」预算做一次确定性裁剪兜底，保证旁白不超时长；
         # 风格问题（动作流水账/运营腔）无法靠裁剪修正，仍保留人工润色提示。
         last_cw["paragraphs"] = _trim_paragraphs_to_budget(last_cw["paragraphs"], language)
-        print(f"[copywriting] 旁白已按预算裁剪兜底：{'；'.join(last_errors[:4])}")
+        if last_errors:
+            print(f"[copywriting] 旁白已按预算裁剪兜底：{'；'.join(last_errors[:4])}")
         return last_cw, parse_script(last_cw)
+
+    async def _fill_missing_paragraphs(self, task, cw, *, language, knowledge, style_desc):
+        """模型只写了前 k 段时，按大纲逐段补写剩余段落；补不齐返回 None。
+
+        补段比整段重生成更稳：提示更短、只要一段，段数和时长都直接取自大纲，
+        不会和视频时间轴打架。补完把超长段落按字/秒预算裁一遍再返回。
+        """
+        outline = task.planning.get("outline") or []
+        paragraphs = [dict(p) for p in (cw.get("paragraphs") or [])]
+        if not outline or not paragraphs or len(paragraphs) >= len(outline):
+            return None
+        total = len(outline)
+        # 已写好的段落按大纲顺序对齐时长，保证拼接后的时间轴连续
+        for paragraph, section in zip(paragraphs, outline):
+            slot = _int_duration(section.get("duration_s"))
+            if slot:
+                paragraph["duration_s"] = slot
+        start = sum(int(p.get("duration_s") or 0) for p in paragraphs)
+        previous = "\n".join(p.get("text", "") for p in paragraphs if p.get("text"))
+        # 补段必须是「新内容」：模型摆烂时会把同一句话再吐一遍，重复正文直接判补段失败，
+        # 不能拿它凑段数（否则 30 秒视频里会重复念同一句）。
+        seen_text = {re.sub(r"\s", "", str(p.get("text") or "")) for p in paragraphs}
+        for index in range(len(paragraphs), total):
+            section = outline[index]
+            slot = _int_duration(section.get("duration_s")) or 7
+            budget = narration_budget(slot) if is_chinese_language(language) else 0
+            following = "\n".join(
+                f"{i + 1}. {s.get('section', '')}｜{s.get('title', '')}（{s.get('duration_s', '')}s）"
+                for i, s in enumerate(outline[index + 1:], start=index + 1))
+            prompt = COPYWRITING_SECTION_PROMPT.format(
+                city=task.request.get("city", ""), location=task.request.get("location", ""),
+                duration_s=task.request.get("duration_s", ""),
+                index=index + 1, total=total,
+                section=section.get("section", ""), title=section.get("title", ""),
+                content=section.get("content", ""),
+                slot_s=slot, budget=budget or "-",
+                style_desc=style_desc,
+                previous=previous or "（无）", following=following or "（这是最后一段）",
+                knowledge=(knowledge or "")[:1500],
+                start=start, end=start + slot)
+            text = await self._ask([{"role": "system", "content": WRITER_SYSTEM},
+                                    {"role": "user", "content": prompt}])
+            parsed = _parse_cw(text or "", slot)
+            if not parsed["paragraphs"]:
+                print(f"[copywriting] 补段失败（第 {index + 1}/{total} 段无有效正文）")
+                return None
+            body = parsed["paragraphs"][0]["text"]
+            key = re.sub(r"\s", "", body)
+            if not key or key in seen_text:
+                print(f"[copywriting] 补段失败（第 {index + 1}/{total} 段重复或为空）")
+                return None
+            seen_text.add(key)
+            paragraphs.append({"idx": index + 1, "text": body, "duration_s": slot})
+            previous += "\n" + body
+            start += slot
+            print(f"[copywriting] 已补写第 {index + 1}/{total} 段旁白")
+        # 时长收口：大纲总时长与目标时长不一致时，把差值并入最后一段
+        paragraphs = align_copywriting_to_outline({"paragraphs": paragraphs}, outline)["paragraphs"]
+        target = _int_duration(task.request.get("duration_s"))
+        covered = sum(int(p.get("duration_s") or 0) for p in paragraphs)
+        if target and covered != target and paragraphs:
+            paragraphs[-1]["duration_s"] = max(
+                1, int(paragraphs[-1].get("duration_s") or 0) + target - covered)
+        return {**cw, "paragraphs": _trim_paragraphs_to_budget(paragraphs, language)}
 
     async def _storyboard(self, task):
         cw_text = "".join(f"【{p['idx']}】{p['text']}\n" for p in task.copywriting["paragraphs"])
@@ -784,9 +897,10 @@ class PipelineRunner:
     # ---- 视频阶段（Seedance 2.0 Pro 真实生成；无 key 时模拟） ----
 
     async def _video(self, storyboard, task):
-        """旧一键直出链路：有 Seedance 走真实生成，否则模拟（进度同步到 task 字段）。"""
+        """旧一键直出链路：有视频模型走真实生成，否则模拟（进度同步到 task 字段）。"""
         shots = [sh for sc in storyboard["scenes"] for sh in sc["shot_list"]]
-        if self.seedance is None:
+        provider = self._video_provider(task)
+        if provider is None:
             return await self._video_simulated(shots, project=task)
 
         def sync(clips, done, total):
@@ -813,17 +927,18 @@ class PipelineRunner:
 
     async def _run_video_jobs(self, shots, task, on_progress=None, ratio="adaptive", resolution=None,
                               project=None):
-        """Seedance 真实生成：并发提交 → 5s 间隔轮询（上限 180 次）→ failed 自动重试 1 次 → 成功即下载转存。
+        """视频真实生成：并发提交 → 5s 间隔轮询（上限 180 次）→ failed 自动重试 1 次 → 成功即下载转存。
         task 提供 task_id（下载文件名）；on_progress(clips, done, total) 每轮轮询后回调，None 时跳过进度同步。
         ratio 传请求的 aspect_ratio（如 9:16），否则 adaptive；resolution 传请求的 resolution，否则用配置。
         每镜时长取 shot.duration_s（分镜按总时长切分；模型支持 4-15s，越界钳制），替代固定配置值。
         """
         from . import ark_client
-        resolution = resolution or self.seedance.get("resolution", "1080p")
-        resolution, _downgraded = ark_client.clamp_resolution(self.seedance, resolution)
+        provider = self._video_provider(project or task)
+        resolution = resolution or provider.get("resolution", "1080p")
+        resolution, _downgraded = ark_client.clamp_resolution(provider, resolution)
 
         def _shot_duration(sh):
-            return max(4, min(15, int(sh.get("duration_s") or self.seedance.get("duration", 5))))
+            return max(4, min(15, int(sh.get("duration_s") or provider.get("duration", 5))))
 
         # 1) 编译每镜头 Prompt + 原始参考图，再并发提交全部镜头。
         # prepared 只驻留内存，避免把体积很大的 data URI 写入任务 JSON；失败重试复用相同输入。
@@ -840,7 +955,7 @@ class PipelineRunner:
         async def _submit(job):
             _sh, compiled_prompt, images, duration = job
             return await asyncio.to_thread(
-                ark_client.submit_safe, self.seedance, compiled_prompt, duration, resolution, ratio,
+                ark_client.submit_safe, provider, compiled_prompt, duration, resolution, ratio,
                 images=images or None)
 
         submitted = await _submit_sequentially(jobs, _submit)
@@ -870,7 +985,7 @@ class PipelineRunner:
             polls += 1
             # 2a) 查询进行中的任务
             results = await asyncio.gather(*(
-                asyncio.to_thread(ark_client.get_task_safe, self.seedance, c["task_id"]) for c in running))
+                asyncio.to_thread(ark_client.get_task_safe, provider, c["task_id"]) for c in running))
             for c, (status, url, err) in zip(running, results):
                 if status == "succeeded":
                     c["status"] = "succeeded"
@@ -890,7 +1005,7 @@ class PipelineRunner:
                     c["status"] = status
             # 2b) 失败未重试的重新提交（1 次机会）
             results = await _submit_sequentially(retry, lambda c: asyncio.to_thread(
-                ark_client.submit_safe, self.seedance, c["prompt"], c["duration_s"], resolution, ratio,
+                ark_client.submit_safe, provider, c["prompt"], c["duration_s"], resolution, ratio,
                 images=prepared[c["shot_id"]][1] or None))
             for c, (tid, err) in zip(retry, results):
                 c["retried"] = True
@@ -1005,6 +1120,50 @@ def narration_length_errors(paragraphs: list[dict], language: str = "") -> list[
     return errors
 
 
+def copywriting_coverage_errors(paragraphs: list[dict], outline: list[dict] | None,
+                                total_duration=None) -> list[str]:
+    """检查文案是否「覆盖了整条视频」：段数要对齐大纲，各段时长合计要对齐目标时长。
+
+    真实事故（2026-12-05）：模型只输出了第一段（【0-4s】一句话），解析成功、
+    每段都没超字数，于是校验全过 —— 结果 30 秒的视频只有 4 秒旁白，文案卡和
+    分镜/视频时长完全对不上。原来的校验只看「每段是否超长」，不看「有没有写全」。
+    """
+    errors: list[str] = []
+    expected = len(outline or [])
+    if expected and len(paragraphs) != expected:
+        errors.append(
+            f"文案只分了 {len(paragraphs)} 段，内容大纲有 {expected} 段；"
+            "必须逐段对应（一段一段写全，不能合并、不能省略）")
+    try:
+        target = float(total_duration)
+    except (TypeError, ValueError):
+        target = 0.0
+    if target > 0:
+        covered = sum(int(p.get("duration_s") or 0) for p in paragraphs)
+        if abs(covered - target) > 1:
+            errors.append(f"各段时长合计 {covered}s，与目标时长 {int(target)}s 对不上")
+    return errors
+
+
+def align_copywriting_to_outline(cw: dict, outline: list[dict] | None) -> dict:
+    """段落数与大纲一致时，用大纲时长覆盖文案时长，保证旁白/分镜/视频共用同一条时间轴。
+
+    模型写的时间戳经常和它自己写的大纲差个一两秒；这里以大纲为准，
+    避免「文案说 0-7s、大纲说 7s、分镜再按自己算的切」三套时间轴打架。
+    """
+    paragraphs = cw.get("paragraphs") or []
+    if not outline or len(paragraphs) != len(outline):
+        return cw
+    for paragraph, section in zip(paragraphs, outline):
+        try:
+            want = int(round(float(section.get("duration_s"))))
+        except (TypeError, ValueError):
+            continue
+        if want > 0:
+            paragraph["duration_s"] = want
+    return cw
+
+
 def _trim_to_budget(text: str, limit: int) -> str:
     """把一段旁白裁到 limit 字以内，尽量落在句末标点后，避免生硬截断。"""
     text = (text or "").strip()
@@ -1077,6 +1236,15 @@ def _json_payload(text: str):
         return json.JSONDecoder().raw_decode(s, min(starts))[0]
     except ValueError:
         return None
+
+
+def _int_duration(value) -> int | None:
+    """大纲里的时长（秒）→ 正整数；取不到返回 None。"""
+    try:
+        seconds = int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 else None
 
 
 def _duration_from_time(value) -> int | None:
@@ -1186,8 +1354,16 @@ def _parse_cw(text, total_duration: int | None = None):
     if json_cw:
         return json_cw
     paragraphs = []
-    # 段落止于下一段 / 分隔线 / 标题标签小节（即使小节粘在段尾同一行，如「…C位出道。**备选标题：**…」）
-    para_re = re.compile(r"【(\d+)-(\d+)s】\s*(.+?)(?=\n【|\n---|备选标题|候选标题|封面标题|标题候选|传播话题标签|话题标签|\Z)", re.S)
+    # 模型有时给时间标记套 Markdown 粗体：**【0-7s】**。分段前瞻要求「换行后紧跟【」，
+    # 遇到「换行 + ** + 【」就切不开，4 段并成 1 段、时长只按第一个时间戳算 7s，
+    # 校验就会误报「只分了 1 段 / 合计 7s」（2026-12-06 线上事故：内容其实写全了）。
+    # 这里先把时间标记两侧的 * _ 去掉，再按统一格式切段。
+    text = re.sub(r"[*_]{1,3}[ \t]*(?=【)", "", text)
+    text = re.sub(r"(?<=】)[ \t]*[*_]{1,3}", "", text)
+    para_re = re.compile(
+        r"【\s*(\d+)\s*[-–—~～至]\s*(\d+)\s*[sS秒]\s*】[ \t]*(.+?)"
+        r"(?=\n[*#>\s]*【|\n---|备选标题|候选标题|封面标题|标题候选|传播话题标签|话题标签|\Z)",
+        re.S)
     # 去掉大模型可能自己加的字数提示：（15字）或 (15字)
     char_count_re = re.compile(r"[（\(]\s*\d+\s*字\s*[）\)]")
     for m in para_re.finditer(text):

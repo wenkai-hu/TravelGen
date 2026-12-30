@@ -73,8 +73,18 @@ async def confirm_plan(pid: str, req: ConfirmPlanRequest, user: str = Depends(ge
             "plan_id": project.plan_id, "progress": 15}
 
 
+class ReopenPlanRequest(BaseModel):
+    """回退请求体。
+
+    allow_failed 只给工作台「流程执行失败」页用：分镜生成失败后要回方案页改文案。
+    agent 侧（对话里返回修改文案）不传该字段，保持原有状态守卫不变。
+    """
+    allow_failed: bool = False
+
+
 @router.post("/projects/{pid}/plan/reopen")
-async def reopen_plan(pid: str, user: str = Depends(get_current_user)):
+async def reopen_plan(pid: str, req: ReopenPlanRequest | None = None,
+                      user: str = Depends(get_current_user)):
     """从分镜/音色阶段返回方案确认：只回退状态，不改内容；重新确认时才作废下游。
 
     返回后用户可以在方案页改文案；若再次确认方案，confirm_plan 会清空旧分镜、
@@ -83,8 +93,12 @@ async def reopen_plan(pid: str, user: str = Depends(get_current_user)):
     project = workflow._owned_project(pid, user)
     if P.active_segment_ids(project) or project.render.get("status") == "rendering":
         workflow._err(409, "project_busy", "视频正在生成或合成，请完成后再返回修改方案")
-    workflow._state_guard(project, {"waiting_storyboard_confirm", "video_ready", "completed"},
-                          "返回修改方案")
+    allowed = {"waiting_storyboard_confirm", "video_ready", "completed"}
+    if req is not None and req.allow_failed:
+        allowed.add("failed")
+    workflow._state_guard(project, allowed, "返回修改方案")
+    if project.status == "failed" and not project.copywriting.get("paragraphs"):
+        workflow._err(409, "invalid_state", "文案还没生成完成，请先重试当前步骤再返回修改")
     project.status, project.progress, project.message = (
         "waiting_confirm", 15, "已返回方案确认，可修改文案后重新确认")
     project.dump()

@@ -1,24 +1,23 @@
 # -*- coding: utf-8 -*-
-"""领域实体：Project 与三类可轮询任务，以及加载 / 聚合 / 状态重算。
-
-- Project：一次创作任务的主实体（方案 → 分镜 → 音色/BGM → Segment → 双版本成片），
-  应用启动后写入 MySQL；独立管线测试保留 JSON 文件存储。
-- VoiceTask / SegmentTask / RenderTask：新管线的三个可轮询任务。
-- 聚合结果不单独落盘，始终由追加式任务重算，最新任务胜出。
+"""一次创作过程中会出现的核心对象长什么样、怎么存、怎么读、怎么从历史任务重算出当前结果
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import tempfile
 from datetime import datetime, timezone
 
-from ..core.config import REPO, RESULTS_DIR
+from ..core.config import REPO
 
-PROJECTS_DIR = os.path.join(RESULTS_DIR, "projects")
-VOICE_TASKS_DIR = os.path.join(RESULTS_DIR, "voice_tasks")
-SEGMENT_TASKS_DIR = os.path.join(RESULTS_DIR, "segment_tasks")
-RENDER_TASKS_DIR = os.path.join(RESULTS_DIR, "render_tasks")
+# 文件落盘回退目录：仅在未注入数据库仓库（STORAGE 为 None）时使用。
+# 正常应用由 STORAGE 走 MySQL；独立管线测试通过 patch 把这些常量指到临时目录。
+_JSON_FALLBACK_ROOT = os.path.join(tempfile.gettempdir(), "travelgen-pipeline")
+PROJECTS_DIR = os.path.join(_JSON_FALLBACK_ROOT, "projects")
+VOICE_TASKS_DIR = os.path.join(_JSON_FALLBACK_ROOT, "voice_tasks")
+SEGMENT_TASKS_DIR = os.path.join(_JSON_FALLBACK_ROOT, "segment_tasks")
+RENDER_TASKS_DIR = os.path.join(_JSON_FALLBACK_ROOT, "render_tasks")
 
 PROJECTS: dict[str, "Project"] = {}
 VOICE_TASKS: dict[str, "VoiceTask"] = {}

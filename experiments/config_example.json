@@ -18,12 +18,24 @@
       "note": "名字保留 kimi 是因为 model_client.load_config() 写死读这个名字。也可换成月之暗面官方：base_url=https://api.moonshot.cn/v1，model=kimi-k2.6，api_key=sk-xxx。实测可替代：deepseek-v4-1-flash-260910(6s)、glm-5-3-flash-260828(13s)、doubao-seed-2-1-pro-260915(29s)"
     },
     {
+      "name": "seedance_25",
+      "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+      "api_key": "你的方舟AgentPlan密钥",
+      "model": "doubao-seedance-2-5-260628",
+      "duration": 5,
+      "resolution": "1080p",
+      "resolutions": ["480p", "720p", "1080p"],
+      "note": "前端档位 seedance-2.5。走方舟 Agent Plan 订阅：Base URL 必须是 https://ark.cn-beijing.volces.com/api/plan/v3（通用 /api/v3 会 401，两套 Key 不通用），Key 在 Agent Plan 控制台「密钥管理」复制。支持 1080p。生产环境用 api_key_env（如 TRAVELGEN_ARK_AGENT_PLAN_KEY）注入，不落明文。未配置时自动退回 seedance(2.0-fast)。"
+    },
+    {
       "name": "seedance",
       "base_url": "https://ark.cn-beijing.volces.com/api/v3",
       "api_key": "你的火山方舟APIKey",
-      "model": "doubao-seedance-2-0-260128",
+      "model": "doubao-seedance-2-0-fast-260128",
       "duration": 5,
-      "resolution": "1080p"
+      "resolution": "720p",
+      "resolutions": ["480p", "720p"],
+      "note": "前端档位 seedance-2.0（2.0-fast，最高 720p，1080p 会被接口 400 拒绝）。"
     },
     {
       "name": "embedding",
