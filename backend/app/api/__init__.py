@@ -3,4 +3,4 @@
 from .deps import get_current_user
 from .router import api_router
 
-__all__ = ["api_router", "get_current_user"]
+__all__ = ["api_router", "get_current_user"] # 约束 from api import * 这里的*指代的所有模块

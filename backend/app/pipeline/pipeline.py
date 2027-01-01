@@ -1215,10 +1215,10 @@ def narration_style_errors(paragraphs: list[dict]) -> list[str]:
             continue
         banned = [word for word in _NARRATION_BANNED if word in text]
         if banned:
-            errors.append(f"第{p.get('idx')}段出现分镜/运营腔词：{'、'.join(banned[:5])}")
+            errors.append(f"第{p.get('idx')}段出现分镜/运营腔词：{'、'.join(banned[:])}")
         actions = [word for word in _NARRATION_ACTION_WORDS if word in text]
         if len(actions) >= 3:
-            errors.append(f"第{p.get('idx')}段像动作流水账（{'、'.join(actions[:5])}），"
+            errors.append(f"第{p.get('idx')}段像动作流水账（{'、'.join(actions[:])}），"
                           "旁白不要逐条复述人物动作")
     return errors
 

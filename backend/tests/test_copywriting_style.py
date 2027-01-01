@@ -33,4 +33,7 @@ class NarrationStyleTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # 1.new出所有继承unittest.TestCase的实例
+    # 2.每一个实例执行class中定义的test_开头的函数
+    # 3.用预设的输入参数输入给测试函数 把得到的结果和我们理想正确的答案做一个逻辑对比运算来判断函数是否成功了
     unittest.main()

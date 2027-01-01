@@ -1112,7 +1112,7 @@ async def _start_project(req, user: str, project=None):
     aligned_resolution, resolution_note = _align_video_resolution(
         req.video_model, req.resolution)
 
-    request = req.model_dump()
+    request = req.model_dump() # pydantic->python dict
     request["resolution"] = aligned_resolution
     request["scene_type"] = SCENE_TYPE_ALIASES.get(req.scene_type, req.scene_type)  # 落库中文枚举
     pid = project.project_id if project else _new_id("p")

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api import api_router
+from .api import api_router # .前可以看作是默认包 即是当前包
 from .core.config import ASSET_ROOT
 from .db.repository import Library
 from .db.session import init_db
@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
 
 # CORS 白名单：生产环境通过 TRAVELGEN_CORS_ORIGINS（比如定义在服务器的环境变量中）
 _default_origins = "https://www.travelgen.cn,http://localhost:5173,http://127.0.0.1:5173"
-_cors_origins = [o.strip() for o in os.environ.get("TRAVELGEN_CORS_ORIGINS", _default_origins).split(",") if o.strip()]
+_cors_origins = [o.strip() for o in os.environ.get("TRAVELGEN_CORS_ORIGINS",_default_origins).split(',') if o.strip()]
 
 # 生产环境关闭自动文档（避免暴露接口结构）：TRAVELGEN_ENV=production 或 TRAVELGEN_HIDE_DOCS=1
 _hide_docs = os.environ.get("TRAVELGEN_ENV") == "production" or os.environ.get("TRAVELGEN_HIDE_DOCS") == "1"
